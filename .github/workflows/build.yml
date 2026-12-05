@@ -161,6 +161,23 @@ jobs:
           fi
           echo "OK: no libc++_shared dependency, no unresolved std:: symbols"
 
+      - name: Verify the levipack bundles the behavior/resource packs
+        run: |
+          PACK="$(find build/android -name '*.levipack' | head -n 1)"
+          echo "pack: $PACK"
+          unzip -l "$PACK" | grep -E "resources/minecraft_(behavior|resource)_packs/" | awk '{print $4}' \
+            | cut -d/ -f1-3 | sort -u
+          for want in \
+            "tacz_android/resources/minecraft_behavior_packs/tacz_bp/manifest.json" \
+            "tacz_android/resources/minecraft_resource_packs/tacz_rp/manifest.json"; do
+            unzip -l "$PACK" | grep -q "$want" || { echo "FAIL: $want missing from $PACK"; exit 1; }
+          done
+          # LeviLauncher's isValidZipModPackage requires exactly one .so.
+          SOS=$(unzip -l "$PACK" | grep -c "\.so$")
+          echo "shared objects in pack: $SOS"
+          [ "$SOS" = "1" ] || { echo "FAIL: expected exactly one .so"; exit 1; }
+          echo "OK: packs bundled, exactly one .so"
+
       - name: Upload .levipack
         uses: actions/upload-artifact@v4
         with:

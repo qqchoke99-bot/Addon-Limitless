@@ -6,6 +6,15 @@ Layout produced:
     <mod-id>/manifest.json
     <mod-id>/lib<library>.so
     <mod-id>/data/gunpacks/...        (only when packs/gunpacks exists)
+    <mod-id>/resources/minecraft_behavior_packs/<pack>/...
+    <mod-id>/resources/minecraft_resource_packs/<pack>/...
+
+The two `resources/minecraft_*_packs` trees are how a native mod ships Bedrock
+content: LeviLauncher's BundledResourcePackInstaller discovers every pack under
+them, and syncs it into the game's behavior_packs/ and resource_packs/ folders
+before the game starts (the same thing LeviLamina does for the Windows port —
+see xmake.lua in MRUIAW/TACZ-Bedrock, which copies packs/behavior_packs and
+packs/resource_packs next to the built mod "that LeviLamina loads automatically").
 """
 import argparse
 import os
@@ -23,6 +32,9 @@ def main() -> int:
                     help="optional directory whose gunpacks/ folder is bundled as data/gunpacks")
     ap.add_argument("--catalog", default=None,
                     help="optional item catalog JSON bundled as data/tacz_item_catalog.json")
+    ap.add_argument("--addon-packs-dir", default=None,
+                    help="directory containing behavior_packs/ and resource_packs/ to bundle under "
+                         "resources/minecraft_{behavior,resource}_packs")
     args = ap.parse_args()
 
     library = os.path.abspath(args.library)
@@ -59,6 +71,27 @@ def main() -> int:
                 print("packaged %d gun pack file(s)" % count)
             else:
                 print("no gunpacks directory at %s; mod will rely on external packs" % packs)
+
+        if args.addon_packs_dir:
+            packs_root = os.path.abspath(args.addon_packs_dir)
+            for kind, arc_root in (("behavior_packs", "minecraft_behavior_packs"),
+                                   ("resource_packs", "minecraft_resource_packs")):
+                src = os.path.join(packs_root, kind)
+                if not os.path.isdir(src):
+                    raise SystemExit("missing %s under %s" % (kind, packs_root))
+                count = 0
+                for entry in sorted(os.listdir(src)):
+                    pack_dir = os.path.join(src, entry)
+                    if not os.path.isdir(pack_dir):
+                        continue
+                    for dirpath, _dirnames, filenames in os.walk(pack_dir):
+                        for name in filenames:
+                            full = os.path.join(dirpath, name)
+                            rel = os.path.relpath(full, pack_dir).replace(os.sep, "/")
+                            zf.write(full, "%s/resources/%s/%s/%s"
+                                     % (args.mod_id, arc_root, entry, rel))
+                            count += 1
+                print("packaged %d %s file(s)" % (count, kind))
 
     size = os.path.getsize(args.output)
     print("wrote %s (%.1f KiB)" % (args.output, size / 1024.0))

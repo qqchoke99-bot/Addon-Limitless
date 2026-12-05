@@ -272,6 +272,13 @@ if(TACZ_BUILD_MOD)
     if(TACZ_BUNDLE_GUNPACKS)
         list(APPEND _package_args --data-dir "${CMAKE_CURRENT_SOURCE_DIR}/packs")
     endif()
+    # The behavior/resource packs ride along inside the mod so LeviLauncher's
+    # BundledResourcePackInstaller installs them automatically — the same way
+    # the Windows port ships them next to tacz.dll for LeviLamina.
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packs/behavior_packs"
+            AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packs/resource_packs")
+        list(APPEND _package_args --addon-packs-dir "${CMAKE_CURRENT_SOURCE_DIR}/packs")
+    endif()
 
     add_custom_target(tacz_package
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/package_levipack.py"
