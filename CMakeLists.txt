@@ -22,8 +22,10 @@ set(TACZ_MOD_AUTHOR "TACZ Android port" CACHE STRING "LeviLauncher mod author")
 set(TACZ_MOD_VERSION "${PROJECT_VERSION}" CACHE STRING "LeviLauncher mod version")
 set(TACZ_MOD_LIBRARY "tacz_android" CACHE STRING "Native library name without lib prefix / .so suffix")
 set(TACZ_MOD_MINECRAFT_VERSIONS "[\"1.26.62.*\"]" CACHE STRING "Raw JSON array for manifest minecraft_versions")
-set(TACZ_DEFAULT_PACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/packs/gunpacks/tacz_default_gun" CACHE PATH
-        "Default TaCZ gun pack used by the host tests")
+# The reference Java 1.1.8 pack the upstream test suite was written against
+# (54 guns). The Bedrock pack that ships with the mod lives in packs/gunpacks.
+set(TACZ_DEFAULT_PACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/_reference/TACZ-1.1.8/src/main/resources/assets/tacz/custom/tacz_default_gun" CACHE PATH
+        "Reference TaCZ gun pack used by the host tests")
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 

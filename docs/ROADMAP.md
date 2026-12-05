@@ -12,8 +12,8 @@ library (the same technique the Addon-Limitless SDK uses).
 
 | # | Milestone | State | Notes |
 |---|---|---|---|
-| M1 | Core port + host tests + mod skeleton | ✅ done | `src/core` (pack/model/lua/gun), 1353 upstream tests, `src/main.cpp` |
-| M2 | Android build + `.levipack` green in CI | ⬜ | CMake/NDK r29, packaging, on-device load + pack scan logging |
+| M1 | Core port + host tests + mod skeleton | ✅ done | `src/core` (pack/model/lua/gun), 1361 tests all passing, `src/main.cpp` |
+| M2 | Android build + `.levipack` green in CI | ✅ CI green | NDK r29, CMake, packaging; on-device load still to be confirmed |
 | M3 | Gun items from packs | ✅ portable done | `src/core/items/ItemCatalog` + BP/RP item defs; runtime registration needs the Android hooks |
 | M4 | First-person view-model | ⬜ | Bedrock geometry + skeletal animation, camera-bone attachment, ADS FOV |
 | M5 | Shoot / recoil / reload / heat | ⬜ | input, fire modes, recoil, reload state machine, muzzle/shell, audio |

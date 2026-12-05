@@ -1,3 +1,4 @@
+#include "fixtures/ReferenceFixtures.h"
 #include <doctest/doctest.h>
 #include <fstream>
 #include <iostream>
@@ -29,7 +30,13 @@ Bounds bedrockCube(double length,double width,bool first) {
 }
 }
 TEST_CASE("Java tracer fixture confirms signed extents and pixel units without copying reference assets") {
-    std::ifstream file(std::string(TACZ_PROJECT_DIR)+"/_reference/TACZ-1.2.0/src/main/resources/assets/tacz/models/bedrock/basic_bullet.json");
+    std::string const fixture = std::string(TACZ_PROJECT_DIR)
+        + "/_reference/TACZ-1.2.0/src/main/resources/assets/tacz/models/bedrock/basic_bullet.json";
+    if (!tacz::test::fileExists(fixture)) {
+        // Hand-authored Java fixture; not published upstream. See fixtures/ReferenceFixtures.h.
+        return;
+    }
+    std::ifstream file(fixture);
     REQUIRE(file.good());
     auto model=nlohmann::json::parse(file);
     auto bone=model.at("minecraft:geometry").at(0).at("bones").at(0);

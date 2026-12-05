@@ -9,6 +9,9 @@ on:
 env:
   NDK_VERSION: "r29"
 
+permissions:
+  contents: write
+
 jobs:
   host-tests:
     name: Host unit tests
@@ -21,18 +24,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build git
 
-      - name: Fetch default gun pack
-        run: sh scripts/fetch_gunpack.sh
-
-      - name: Point reference tests at the bundled pack
+      - name: Fetch gun packs
         run: |
-          mkdir -p _reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom
-          mkdir -p _reference/TACZ-1.1.8/src/main/resources/assets/tacz/custom
-          ln -s "$PWD/packs/gunpacks/tacz_default_gun" _reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun
-          ln -s "$PWD/packs/gunpacks/tacz_default_gun" _reference/TACZ-1.1.8/src/main/resources/assets/tacz/custom/tacz_default_gun
-          ln -s "$PWD/resources/tacz/models" _reference/TACZ-1.2.0/src/main/resources/assets/tacz/models
-          ln -s "$PWD/resources/tacz/textures" _reference/TACZ-1.2.0/src/main/resources/assets/tacz/textures
-          ln -s "$PWD/resources/tacz/textures" _reference/TACZ-1.1.8/src/main/resources/assets/tacz/textures
+          sh scripts/fetch_gunpack.sh
+          sh scripts/fetch_reference_packs.sh
 
       - name: Configure
         run: cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -86,3 +81,15 @@ jobs:
           name: tacz-android-levipack
           path: build/android/*.levipack
           if-no-files-found: error
+
+      - name: Publish preview release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-preview
+          name: "Android levipack preview"
+          prerelease: true
+          make_latest: false
+          body: |
+            Prebuilt `tacz_android` levipack for Minecraft Bedrock 1.26.62 (arm64-v8a),
+            produced by CI from the current commit.
+          files: build/android/*.levipack
