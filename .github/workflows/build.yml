@@ -22,7 +22,7 @@ jobs:
           sudo apt-get install -y cmake ninja-build git
 
       - name: Fetch default gun pack
-        run: ./scripts/fetch_gunpack.sh
+        run: sh scripts/fetch_gunpack.sh
 
       - name: Point reference tests at the bundled pack
         run: |
@@ -56,7 +56,7 @@ jobs:
           ndk-version: ${{ env.NDK_VERSION }}
 
       - name: Fetch default gun pack
-        run: ./scripts/fetch_gunpack.sh
+        run: sh scripts/fetch_gunpack.sh
 
       - name: Build the host catalog tool
         run: |
