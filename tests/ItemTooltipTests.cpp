@@ -108,7 +108,12 @@ TEST_CASE("Embedded generic tooltip translations are exact authorized source val
         return keys;
     };
     auto const enRpKeys = readLangKeys(rpTextsDir / "en_US.lang");
-    CHECK(enRpKeys.size() == 56);
+    // 56 hand-written keys + the gun/ammo/attachment names copied in from the
+    // default gun pack by scripts/gen_pack_lang.py.
+    CHECK(enRpKeys.size() == 356);
+    CHECK(enRpKeys.contains("tacz.gun.aa12.name"));
+    CHECK(enRpKeys.contains("tacz.ammo.12g.name"));
+    CHECK(enRpKeys.contains("tacz.attachment.ammo_mod_fmj.name"));
     CHECK(enRpKeys.contains("item.tacz:ammo_box.name"));
     CHECK(enRpKeys.contains("item.tacz:target_minecart.name"));
     CHECK_FALSE(enRpKeys.contains("commands.tacz.debug.on"));

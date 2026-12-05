@@ -69,6 +69,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Fetch the default gun pack
+        run: sh scripts/fetch_gunpack.sh
+
+      - name: Sync pack item names into the resource pack
+        run: |
+          chmod +x scripts/gen_pack_lang.py
+          python3 scripts/gen_pack_lang.py \
+            --pack-lang packs/gunpacks/tacz_default_gun/assets/tacz/lang \
+            --rp-texts packs/resource_packs/tacz_rp/texts \
+            --write
+          git --no-pager diff --stat -- packs/resource_packs/tacz_rp/texts
+
       - name: Package the packs
         run: |
           chmod +x scripts/package_addon_packs.py
