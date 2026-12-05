@@ -71,6 +71,7 @@ FetchContent_Populate(lua)
 set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(zlib)
 
 # Lua 5.4 is plain C with no CMakeLists; compile the interpreter-free sources.
