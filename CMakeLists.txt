@@ -186,6 +186,12 @@ if(TACZ_BUILD_TESTS)
             TACZ_RP_TEXTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/packs/resource_packs/tacz_rp/texts"
             TACZ_GUNPACK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/packs/gunpacks/tacz_default_gun"
             TACZ_GUNPACK_LANG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/packs/gunpacks/tacz_default_gun/assets/tacz/lang")
+    # Platform-independent pieces of the Android bridge, unit-tested on the host.
+    target_sources(tacz_host_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SignatureScanner.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ModuleMap.cpp")
+    target_include_directories(tacz_host_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME tacz_host_tests COMMAND tacz_host_tests)
 endif()
 
@@ -211,7 +217,11 @@ if(TACZ_BUILD_MOD)
     FetchContent_Populate(preloader_android)
 
     add_library(${TACZ_MOD_LIBRARY} SHARED
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/Bridge.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ClientInstance.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ModuleMap.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SignatureScanner.cpp")
     target_link_libraries(${TACZ_MOD_LIBRARY} PRIVATE tacz_core)
     target_include_directories(${TACZ_MOD_LIBRARY} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/src"

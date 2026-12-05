@@ -16,6 +16,7 @@
 #include <utility>
 #include <vector>
 
+#include "android/Bridge.h"
 #include "core/pack/GunPackLoader.h"
 
 namespace {
@@ -51,22 +52,34 @@ struct PackLoadState {
     std::mutex                                   mutex;
     std::unique_ptr<tacz::pack::GunPackRegistry> registry;
     std::thread                                  loader;
+    std::thread                                  bridge;
     bool                                         started = false;
 
-    ~PackLoadState() { joinStartedLoader(); }
+    ~PackLoadState() {
+        joinThread(bridge);
+    }
 
     // Moves the worker thread out and joins it. Must be called WITHOUT holding
     // `mutex`: the worker locks `mutex` when it publishes the registry.
-    void joinStartedLoader() {
-        auto thread = takeLoader();
-        if (thread.joinable()) {
-            thread.join();
-        }
-    }
+    void joinStartedLoader() { joinThread(loader); }
+
+    void joinBridge() { joinThread(bridge); }
 
     [[nodiscard]] std::thread takeLoader() {
         std::lock_guard lock(mutex);
         return std::move(loader);
+    }
+
+    [[nodiscard]] std::thread takeBridge() {
+        std::lock_guard lock(mutex);
+        return std::move(bridge);
+    }
+
+    static void joinThread(std::thread& thread) {
+        auto owned = std::move(thread);
+        if (owned.joinable()) {
+            owned.join();
+        }
     }
 
     [[nodiscard]] tacz::pack::GunPackRegistry const* get() const { return registry.get(); }
@@ -147,6 +160,15 @@ public:
             runPackLoad(logger, std::move(paths));
         });
         state.started = true;
+
+        // M4-M12 all hang off the engine bridge; bring it up alongside the pack
+        // scan so neither waits for the other.
+        state.bridge = std::thread([&logger]() {
+            auto const report = tacz::android::initializeBridge(logger);
+            if (!report.hooked) {
+                logger.warn("TaCZ bridge incomplete: {}", report.error);
+            }
+        });
         return true;
     }
 
@@ -154,6 +176,7 @@ public:
         context.logger().info("TaCZ Android: disable");
         auto& state = packLoadState();
         state.joinStartedLoader();
+        state.joinBridge();
         std::lock_guard lock(state.mutex);
         state.registry.reset();
         state.started = false;
@@ -164,6 +187,7 @@ public:
         context.logger().info("TaCZ Android: unload");
         auto& state = packLoadState();
         state.joinStartedLoader();
+        state.joinBridge();
         std::lock_guard lock(state.mutex);
         state.registry.reset();
         state.started = false;
