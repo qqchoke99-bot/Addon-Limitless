@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "android/Bridge.h"
+#include "android/WorldPackActivator.h"
 #include "core/pack/GunPackLoader.h"
 
 namespace {
@@ -90,7 +91,14 @@ PackLoadState& packLoadState() {
     return state;
 }
 
-void runPackLoad(pl::log::Logger& logger, std::vector<fs::path> paths) {
+void runPackLoad(pl::log::Logger& logger, std::vector<fs::path> paths, fs::path modRootPath) {
+    // Bedrock has no global behavior-pack list, so the behavior pack that declares
+    // every `tacz:*` item must be referenced by each world. Do this before the
+    // worlds load; it is idempotent and only touches this mod's own packs.
+    auto const activation = tacz::android::activateBundledBehaviorPacks(logger, modRootPath);
+    logger.info("TaCZ: behavior-pack activation: {} world(s) scanned, {} updated, {} pack(s) activated",
+                activation.worldsScanned, activation.worldsUpdated, activation.packsActivated);
+
     auto registry = std::make_unique<tacz::pack::GunPackRegistry>();
     bool loadedAny = false;
     for (auto const& dir : paths) {
@@ -156,8 +164,9 @@ public:
         // ModContext::logger() returns the process-wide Logger owned by
         // pl::log::Logger::getOrCreate(), so the reference stays valid after
         // enable() returns and may be used from the loader thread.
-        state.loader = std::thread([&logger, paths = packSearchPaths(context)]() mutable {
-            runPackLoad(logger, std::move(paths));
+        state.loader = std::thread([&logger, paths = packSearchPaths(context),
+                                    modRootPath = context.modRootPath()]() mutable {
+            runPackLoad(logger, std::move(paths), std::move(modRootPath));
         });
         state.started = true;
 

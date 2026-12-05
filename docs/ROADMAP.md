@@ -47,8 +47,48 @@ library (the same technique the Addon-Limitless SDK uses).
 - The behavior/resource pack item definitions and the `item_texture.json` atlas are in
   `packs/`; `tests/ItemCatalogTests.cpp` asserts the code constants match them.
 - Still to do on the Android side: call `ItemStack::reinit(itemId, 1, 0)` + `setUserData(...)`
-  from `pack::itemUserData` (the upstream `nbt::giveGun`/`giveAttachment` path), and inject the
-  creative groups from `pack::buildCreativeCatalog`.
+  from `pack::itemUserData` (the upstream `nbt::giveGun`/`giveAttachment` path) for stacks the
+  player obtains through crafting/loot.
+
+## M3 detail — Android item registration (done)
+
+The Android `libminecraftpe.so` has **no** `CreativeItemInitializer` /
+`CraftingItemCatalogMergeResult` / `_addLooseCreativeItem` symbols (verified by byte scan of
+`/tmp/sw/26_62_lib/libminecraftpe.so`: 0 hits), so the Windows port's creative-injection hook
+cannot be reused. Registration is therefore **declarative**:
+
+- `scripts/gen_creative_items.py` reads the catalog produced by `tacz_catalog_dump` and emits
+  one `minecraft:item` definition per non-hidden pack entry:
+  `tacz:gun_<path>`, `tacz:ammo_<path>`, `tacz:attachment_<path>`, each with its own icon
+  (copied into `tacz_rp/textures/items/` and registered in `item_texture.json`), its own
+  `minecraft:display_name` lang key, and `description.menu_category =
+  {"category":"equipment","group":"itemGroup.name.tacz_*"}`.
+  `menu_category.group` is the non-deprecated field — the engine string table says
+  `minecraft:creative_category has been deprecated ... Use description->menu_category->group
+  instead`.
+- The three generic carrier items (`tacz:modern_kinetic_gun`, `tacz:ammo`, `tacz:attachment`)
+  are demoted to `menu_category.category = "none"` so they do not show up next to the 206 real
+  entries. They remain the definitions the native layer materialises a stack from.
+- Result: **206 visible definitions** (70 guns + 25 ammo + 111 attachments), 17 hidden
+  attachments skipped, 15 creative groups, 0 missing icons, 0 missing lang keys.
+- `tests/CreativeItemPackTests.cpp` re-derives the pack from the real default gun pack and
+  checks every definition, icon, lang key and group; the CI `host-tests` job regenerates the
+  pack and fails on any drift.
+
+### Enabling the behavior pack
+
+`LeviLauncher`'s `BundledResourcePackInstaller` copies a mod's
+`resources/minecraft_{behavior,resource}_packs/*` into the game data directory and rewrites
+`global_resource_packs.json` — which only covers **resource** packs. Bedrock has no global
+behavior-pack list (`global_behavior_packs.json` does not exist in 1.26.62), so a behavior
+pack must be referenced by each world's `world_behavior_packs.json`.
+
+`src/android/WorldPackActivator.{h,cpp}` closes that gap: at `enable()` it reads this mod's own
+`resources/minecraft_behavior_packs/*/manifest.json`, then appends `{pack_id, version}` to
+`world_behavior_packs.json` of every world under `<game data>/minecraftWorlds/` (the game data
+directory is recovered exactly as `<mod root>/../..`). It is idempotent, refuses to rewrite a
+file it cannot parse, writes via a sibling temporary + rename, and logs what it did. A user can
+still enable the pack by hand from World Settings → Behavior Packs.
 
 ## Ported vs. remaining
 

@@ -38,6 +38,17 @@ jobs:
       - name: Test
         run: ctest --test-dir build/host --output-on-failure
 
+      - name: Regenerate creative item definitions
+        run: |
+          build/host/tacz_catalog_dump \
+            --pack packs/gunpacks/tacz_default_gun \
+            --locale en_us \
+            --out build/host/tacz_item_catalog.json
+          python3 scripts/gen_creative_items.py \
+            --catalog build/host/tacz_item_catalog.json --write
+          git --no-pager diff --stat -- packs
+          test -z "$(git status --porcelain -- packs)"
+
   gunpack:
     name: Publish the default gun pack
     runs-on: ubuntu-latest

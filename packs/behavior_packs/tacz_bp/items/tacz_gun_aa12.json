@@ -1,0 +1,24 @@
+{
+  "format_version": "1.21.80",
+  "minecraft:item": {
+    "description": {
+      "identifier": "tacz:gun_aa12",
+      "menu_category": {
+        "category": "equipment",
+        "group": "itemGroup.name.tacz_shotgun"
+      }
+    },
+    "components": {
+      "minecraft:max_stack_size": 1,
+      "minecraft:allow_off_hand": true,
+      "minecraft:icon": {
+        "textures": {
+          "default": "tacz_gun_aa12"
+        }
+      },
+      "minecraft:display_name": {
+        "value": "tacz.gun.aa12.name"
+      }
+    }
+  }
+}

@@ -235,7 +235,8 @@ if(TACZ_BUILD_MOD)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/Bridge.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ClientInstance.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ModuleMap.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SignatureScanner.cpp")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SignatureScanner.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/WorldPackActivator.cpp")
     target_link_libraries(${TACZ_MOD_LIBRARY} PRIVATE tacz_core)
     target_include_directories(${TACZ_MOD_LIBRARY} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/src"

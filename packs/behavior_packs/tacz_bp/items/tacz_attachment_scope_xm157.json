@@ -1,0 +1,24 @@
+{
+  "format_version": "1.21.80",
+  "minecraft:item": {
+    "description": {
+      "identifier": "tacz:attachment_scope_xm157",
+      "menu_category": {
+        "category": "equipment",
+        "group": "itemGroup.name.tacz_scope"
+      }
+    },
+    "components": {
+      "minecraft:max_stack_size": 1,
+      "minecraft:allow_off_hand": true,
+      "minecraft:icon": {
+        "textures": {
+          "default": "tacz_attachment_scope_xm157"
+        }
+      },
+      "minecraft:display_name": {
+        "value": "tacz.attachment.scope_xm157.name"
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "format_version": "1.21.80",
+  "minecraft:item": {
+    "description": {
+      "identifier": "tacz:gun_minigun",
+      "menu_category": {
+        "category": "equipment",
+        "group": "itemGroup.name.tacz_mg"
+      }
+    },
+    "components": {
+      "minecraft:max_stack_size": 1,
+      "minecraft:allow_off_hand": true,
+      "minecraft:icon": {
+        "textures": {
+          "default": "tacz_gun_minigun"
+        }
+      },
+      "minecraft:display_name": {
+        "value": "tacz.gun.minigun.name"
+      }
+    }
+  }
+}

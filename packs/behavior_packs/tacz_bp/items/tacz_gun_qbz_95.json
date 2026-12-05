@@ -1,0 +1,24 @@
+{
+  "format_version": "1.21.80",
+  "minecraft:item": {
+    "description": {
+      "identifier": "tacz:gun_qbz_95",
+      "menu_category": {
+        "category": "equipment",
+        "group": "itemGroup.name.tacz_rifle"
+      }
+    },
+    "components": {
+      "minecraft:max_stack_size": 1,
+      "minecraft:allow_off_hand": true,
+      "minecraft:icon": {
+        "textures": {
+          "default": "tacz_gun_qbz_95"
+        }
+      },
+      "minecraft:display_name": {
+        "value": "tacz.gun.qbz_95.name"
+      }
+    }
+  }
+}

@@ -114,7 +114,9 @@ TEST_CASE("Bedrock item constants match the behavior pack declarations") {
     CHECK(gun["minecraft:item"]["description"]["identifier"] == "tacz:modern_kinetic_gun");
     CHECK(gun["minecraft:item"]["components"]["minecraft:max_stack_size"] == 1);
     CHECK(gun["minecraft:item"]["components"]["minecraft:allow_off_hand"] == true);
-    CHECK(gun["minecraft:item"]["description"]["menu_category"]["category"] == "equipment");
+    // The generic carrier is deliberately absent from the creative inventory:
+    // scripts/gen_creative_items.py emits one definition per pack entry instead.
+    CHECK(gun["minecraft:item"]["description"]["menu_category"]["category"] == "none");
 
     CHECK(ammo["minecraft:item"]["description"]["identifier"] == "tacz:ammo");
     CHECK(ammo["minecraft:item"]["components"]["minecraft:max_stack_size"] == 64);
