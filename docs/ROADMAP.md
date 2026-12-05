@@ -13,7 +13,7 @@ library (the same technique the Addon-Limitless SDK uses).
 | # | Milestone | State | Notes |
 |---|---|---|---|
 | M1 | Core port + host tests + mod skeleton | ✅ done | `src/core` (pack/model/lua/gun), 1361 tests all passing, `src/main.cpp` |
-| M2 | Android build + `.levipack` green in CI | ✅ CI green | NDK r29, CMake, packaging; on-device load still to be confirmed |
+| M2 | Android build + `.levipack` green in CI | ✅ done | NDK r29, CMake, packaging; **loads on device** (70 guns / 25 ammo / 128 attachments parsed) |
 | M3 | Gun items from packs | ✅ portable done | `src/core/items/ItemCatalog` + BP/RP item defs; runtime registration needs the Android hooks |
 | M4 | First-person view-model | ⬜ | Bedrock geometry + skeletal animation, camera-bone attachment, ADS FOV |
 | M5 | Shoot / recoil / reload / heat | ⬜ | input, fire modes, recoil, reload state machine, muzzle/shell, audio |
@@ -64,6 +64,13 @@ from the game. Every milestone needs the same three ingredients, none of which e
 1. a built `libtacz_android.so` that LeviLauncher loads (M2),
 2. signature/offset resolution in `libminecraftpe.so` 1.26.62 (stripped, so no symbols),
 3. the RenderDragon draw path for the view-model and world content.
+
+(1) is done and verified on device: `libtacz_android.so` loads, parses the default pack off the
+launcher's mod-loading thread and reports `70 gun(s), 25 ammo type(s), 128 attachment(s), 3 block(s)`.
+Two on-device issues were hit and fixed along the way — a `dlopen` failure from
+`ANDROID_STL=c++_shared` (fixed by `c++_static`) and a `SIGSEGV` in `pthread_mutex_lock` during
+`PLGetModRegistration` (the registered instance is move-constructed, so loader state must not live
+on the mod object).
 
 Because (2) and (3) can only be validated on a device, writing that bridge from this sandbox would
 produce code that has never been compiled or run — it would likely not load. The honest sequence is
