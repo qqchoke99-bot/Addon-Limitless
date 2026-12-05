@@ -10,7 +10,9 @@
 
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "core/pack/GunPackLoader.h"
@@ -40,6 +42,14 @@ std::vector<fs::path> packSearchPaths(pl::mod::ModContext& context) {
 
 class TaczAndroidMod {
 public:
+    TaczAndroidMod() = default;
+    // PL_REGISTER_MOD materializes the instance through materializeModInstance(),
+    // which move-constructs the registered object, so the loader state has to be
+    // movable (hence the indirected mutex/thread).
+    TaczAndroidMod(TaczAndroidMod&&) = default;
+    TaczAndroidMod& operator=(TaczAndroidMod&&) = default;
+    ~TaczAndroidMod() { joinLoader(); }
+
     bool load(pl::mod::ModContext& context) {
         context.logger().info("TaCZ Android {}: load", TACZ_MOD_VERSION);
         return true;
@@ -50,15 +60,57 @@ public:
         logger.info("TaCZ Android {}: enable (mod dir {})", TACZ_MOD_VERSION,
                     context.modRootPath().string());
 
-        registry_ = std::make_unique<tacz::pack::GunPackRegistry>();
+        // FolderPack slurps every file of the pack into memory (the 107 MB default
+        // pack is ~4200 files) and then parses ~1000 JSON documents. On the main
+        // thread that is a multi-second stall and Android ANRs the launcher
+        // (input dispatch times out after ~5 s). Load in the background and
+        // publish the registry once it is ready.
+        joinLoader();
+        auto paths = packSearchPaths(context);
+        // ModContext::logger() hands out the process-wide Logger owned by
+        // pl::log::Logger::getOrCreate(), so the reference stays valid after
+        // enable() returns and may be used from the loader thread.
+        auto loader = std::make_unique<std::thread>(
+                [this, &logger, paths = std::move(paths)]() mutable {
+                    runPackLoad(logger, std::move(paths));
+                });
+        std::lock_guard lock(*mutex_);
+        loader_ = std::move(loader);
+        return true;
+    }
+
+    bool disable(pl::mod::ModContext& context) {
+        context.logger().info("TaCZ Android: disable");
+        joinLoader();
+        std::lock_guard lock(*mutex_);
+        registry_.reset();
+        return true;
+    }
+
+    bool unload(pl::mod::ModContext& context) {
+        context.logger().info("TaCZ Android: unload");
+        joinLoader();
+        std::lock_guard lock(*mutex_);
+        registry_.reset();
+        return true;
+    }
+
+    [[nodiscard]] tacz::pack::GunPackRegistry const* registry() const {
+        std::lock_guard lock(*mutex_);
+        return registry_.get();
+    }
+
+private:
+    void runPackLoad(pl::log::Logger& logger, std::vector<fs::path> paths) {
+        auto registry = std::make_unique<tacz::pack::GunPackRegistry>();
         bool loadedAny = false;
-        for (auto const& dir : packSearchPaths(context)) {
+        for (auto const& dir : paths) {
             std::error_code ec;
             if (!fs::is_directory(dir, ec) || ec) {
                 continue;
             }
             logger.info("Scanning gun packs in {}", dir.string());
-            registry_->loadFolder(
+            registry->loadFolder(
                     dir,
                     [&logger](std::string const& message) { logger.info("{}", message); },
                     [&logger](std::string const& message) { logger.warn("{}", message); });
@@ -67,38 +119,38 @@ public:
 
         if (!loadedAny) {
             logger.warn("No gun pack folder found; expected <mod dir>/data/gunpacks");
-            return true;
+        } else {
+            logger.info("TaCZ: {} pack(s), {} gun(s), {} ammo type(s), {} attachment(s), {} block(s)",
+                        registry->packs().size(),
+                        registry->guns().size(),
+                        registry->ammos().size(),
+                        registry->attachments().size(),
+                        registry->blocks().size());
+            if (!registry->assetIssues().empty()) {
+                // Most of these are vanilla `minecraft:` sounds the pack does not
+                // ship; they are reported, not fatal.
+                logger.warn("TaCZ: {} gun(s) reported missing assets (vanilla sounds are expected)",
+                            registry->assetIssues().size());
+            }
         }
 
-        logger.info("TaCZ: {} pack(s), {} gun(s), {} ammo type(s), {} attachment(s), {} block(s)",
-                    registry_->packs().size(),
-                    registry_->guns().size(),
-                    registry_->ammos().size(),
-                    registry_->attachments().size(),
-                    registry_->blocks().size());
-        if (!registry_->assetIssues().empty()) {
-            logger.warn("TaCZ: {} gun(s) reported missing assets", registry_->assetIssues().size());
+        std::lock_guard lock(*mutex_);
+        registry_ = std::move(registry);
+    }
+
+    void joinLoader() {
+        std::unique_ptr<std::thread> loader;
+        {
+            std::lock_guard lock(*mutex_);
+            loader = std::move(loader_);
         }
-        return true;
+        if (loader && loader->joinable()) {
+            loader->join();
+        }
     }
 
-    bool disable(pl::mod::ModContext& context) {
-        context.logger().info("TaCZ Android: disable");
-        registry_.reset();
-        return true;
-    }
-
-    bool unload(pl::mod::ModContext& context) {
-        context.logger().info("TaCZ Android: unload");
-        registry_.reset();
-        return true;
-    }
-
-    [[nodiscard]] tacz::pack::GunPackRegistry const* registry() const noexcept {
-        return registry_.get();
-    }
-
-private:
+    mutable std::unique_ptr<std::mutex> mutex_ = std::make_unique<std::mutex>();
+    std::unique_ptr<std::thread>        loader_;
     std::unique_ptr<tacz::pack::GunPackRegistry> registry_;
 };
 

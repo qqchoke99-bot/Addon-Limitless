@@ -63,6 +63,32 @@ jobs:
           make_latest: false
           files: tacz_default_gun.zip
 
+  addon-packs:
+    name: Bedrock behavior/resource packs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package the packs
+        run: |
+          chmod +x scripts/package_addon_packs.py
+          python3 scripts/package_addon_packs.py --out build/addon_packs
+          ls -lh build/addon_packs
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: addon-packs
+          name: "TaCZ Bedrock behavior + resource packs"
+          prerelease: true
+          make_latest: false
+          body: |
+            `tacz_bp` (items/blocks/entities) and `tacz_rp` (icons, models, sounds,
+            UI, languages) for Minecraft Bedrock 1.26.62. Import `tacz_bedrock.mcaddon`
+            (both) or the two `.mcpack` files into LeviLauncher, then enable them for the
+            world. The behavior pack depends on the resource pack.
+          files: build/addon_packs/*.mcpack
+
   android-mod:
     name: Android preload-native mod
     runs-on: ubuntu-latest
