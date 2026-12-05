@@ -38,6 +38,31 @@ jobs:
       - name: Test
         run: ctest --test-dir build/host --output-on-failure
 
+  gunpack:
+    name: Publish the default gun pack
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the default gun pack
+        run: sh scripts/fetch_gunpack.sh
+
+      - name: Zip it
+        run: |
+          cd packs/gunpacks
+          zip -q -r "$GITHUB_WORKSPACE/tacz_default_gun.zip" tacz_default_gun
+          ls -lh "$GITHUB_WORKSPACE/tacz_default_gun.zip"
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: gunpack
+          name: "TaCZ default gun pack (Bedrock 1.2.0)"
+          prerelease: true
+          make_latest: false
+          files: tacz_default_gun.zip
+
   android-mod:
     name: Android preload-native mod
     runs-on: ubuntu-latest
