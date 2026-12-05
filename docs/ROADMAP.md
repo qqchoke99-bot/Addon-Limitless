@@ -85,6 +85,18 @@ target, the same mechanism the working Android ports use) so the dynamic linker 
 bundled preloader as a dependency and resolves the hook API from it. `TACZ_LINK_PRELOADER=OFF` drops
 that entry and the mod stops loading.
 
+**Load base vs. whole-file mapping:** the process map for `libminecraftpe.so` contains *two* sets of
+mappings — the real load (segments whose `start - fileOffset` all equal the load bias, e.g.
+`0x783b8eb000` on the test device) and a read-only mapping of the whole 342 MB file at a lower address
+(`0x781eac4000`). Taking the lowest mapping as the base (the obvious reading of `/proc/self/maps`)
+resolves `ClientInstance::update` to `0x782863f338`, which is inside the read-only mapping. `xdl` (used by
+GlossHook) only knows linker-loaded objects, so it returns a zeroed `xdl_info_t` and
+`CElf::IsArmArch` dereferences null — the 21:46:11 SIGSEGV. `Module::base()` therefore takes the most
+frequent `start - fileOffset` (executable mappings preferred), and `locatePattern()` translates hits
+found in the read-only mapping through that bias. That read-only copy is also the *pristine* one: SPZR
+hooks `ClientInstance::update` first, so the executable copy no longer matches the prologue signature.
+Co-hooking the same target is safe — `pl::memory::hook` keeps a per-target chain and rebuilds it.
+
 Because (2) and (3) can only be validated on a device, writing that bridge from this sandbox would
 produce code that has never been compiled or run — it would likely not load. The honest sequence is
 M2 first, then one milestone at a time with on-device logcat checks.

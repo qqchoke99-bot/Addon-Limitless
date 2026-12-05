@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 
 #if defined(__ANDROID__)
 #include <unistd.h>
@@ -33,11 +34,54 @@ bool parseHex(std::string_view text, std::uintptr_t& out) {
 } // namespace
 
 std::uintptr_t Module::base() const noexcept {
-    std::uintptr_t lowest = ~std::uintptr_t{0};
-    for (auto const& range : ranges) {
-        lowest = std::min(lowest, range.start);
+    // Count `start - fileOffset` per bias and keep the most frequent one. See
+    // the header for why the lowest mapping is not the load base.
+    for (int pass = 0; pass < 2; ++pass) {
+        bool const executableOnly = (pass == 0);
+        std::map<std::uintptr_t, std::size_t> counts;
+        for (auto const& range : ranges) {
+            if (executableOnly && !range.executable) {
+                continue;
+            }
+            if (range.fileOffset > range.start) {
+                continue;
+            }
+            ++counts[range.start - range.fileOffset];
+        }
+        std::uintptr_t bestBias  = 0;
+        std::size_t    bestCount = 0;
+        for (auto const& [bias, count] : counts) {
+            if (count > bestCount) {
+                bestBias  = bias;
+                bestCount = count;
+            }
+        }
+        if (bestCount > 0) {
+            return bestBias;
+        }
     }
-    return lowest == ~std::uintptr_t{0} ? 0 : lowest;
+    return 0;
+}
+
+bool Module::hasExecutableMapping() const noexcept {
+    for (auto const& range : ranges) {
+        if (range.executable) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Module::containsExecutable(std::uintptr_t address, std::size_t size) const noexcept {
+    for (auto const& range : ranges) {
+        if (!range.executable) {
+            continue;
+        }
+        if (address >= range.start && address + size <= range.end) {
+            return true;
+        }
+    }
+    return false;
 }
 
 std::vector<MemoryRange const*> Module::readableRanges() const {
@@ -95,7 +139,7 @@ std::vector<Module> parseMaps(std::string_view mapsText) {
             range.executable = perms[2] == 'x';
         }
 
-        // token = "perms offset dev inode path"; the path is the 5th field.
+        // token = "perms offset dev inode path"; offset is field 2, path field 5.
         auto token = line.substr(space + 1);
         std::size_t field   = 0;
         std::size_t cursor  = 0;
@@ -108,7 +152,9 @@ std::vector<Module> parseMaps(std::string_view mapsText) {
             auto piece = token.substr(cursor, sp - cursor);
             if (!piece.empty()) {
                 ++field;
-                if (field == 5) {
+                if (field == 2) {
+                    parseHex(piece, range.fileOffset);
+                } else if (field == 5) {
                     pathBeg = cursor;
                     break;
                 }
@@ -153,6 +199,24 @@ Module const* findModule(std::vector<Module> const& modules, std::string_view na
         }
     }
     return nullptr;
+}
+
+std::uintptr_t loadedAddressForHit(Module const&   module,
+                                   MemoryRange const& range,
+                                   std::size_t    offset,
+                                   std::size_t    size,
+                                   bool&          accepted) noexcept {
+    accepted = false;
+    if (range.executable) {
+        accepted = true;
+        return range.start + offset;
+    }
+    auto const address = module.base() + range.fileOffset + offset;
+    if (!module.containsExecutable(address, size)) {
+        return 0;
+    }
+    accepted = true;
+    return address;
 }
 
 void forEachReadableRange(Module const& module,

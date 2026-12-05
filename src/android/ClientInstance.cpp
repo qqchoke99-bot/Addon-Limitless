@@ -44,26 +44,12 @@ ClientInstanceOffsets resolveClientInstance(Module const& module) {
         return out;
     }
 
-    // Android's linker maps a large library in several segments at unrelated
-    // addresses, and the whole file is also mapped read-only, so the same code
-    // bytes can be visible twice. Only an executable mapping is a legal hook
-    // target, so collect executable hits first and fall back to the rest.
-    std::vector<std::uintptr_t> codeHits;
-    std::vector<std::uintptr_t> dataHits;
-    for (auto const* range : module.readableRanges()) {
-        auto const ptr  = reinterpret_cast<std::uint8_t const*>(range->start);
-        auto const data = std::span<std::uint8_t const>(ptr, range->size());
-        for (auto const offset : scanPattern(data, pattern)) {
-            (range->executable ? codeHits : dataHits).push_back(range->start + offset);
-        }
-    }
+    auto const hits = locatePattern(module, pattern);
 
-    auto const& hits     = codeHits.empty() ? dataHits : codeHits;
-    out.candidates       = codeHits.size() + dataHits.size();
+    out.candidates = hits.size();
     if (hits.size() != 1) {
         out.error = "expected exactly 1 ClientInstance::update match, found "
-                    + std::to_string(hits.size()) + " (executable: "
-                    + std::to_string(codeHits.size()) + ")";
+                    + std::to_string(hits.size());
         return out;
     }
     out.update   = hits.front();

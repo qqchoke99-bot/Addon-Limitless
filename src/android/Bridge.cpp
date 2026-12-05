@@ -18,14 +18,20 @@ BridgeReport sReport;
 std::atomic<bool> sInitialized{false};
 
 // libminecraftpe.so is mapped a few seconds before the launcher loads native
-// mods, but do not depend on that ordering: wait for it to appear.
+// mods, but do not depend on that ordering: wait for it to appear. A read-only
+// whole-file mapping shows up first, so also require the real (executable)
+// load before resolving anything.
 Module const* findGameModule() {
     static std::vector<Module> modules;
     modules = parseMaps(readProcSelfMaps());
-    if (Module const* module = findModule(modules, "libminecraftpe.so")) {
-        return module;
+    for (auto const* name : {"libminecraftpe.so", "libminecraftpe"}) {
+        if (Module const* module = findModule(modules, name)) {
+            if (module->hasExecutableMapping()) {
+                return module;
+            }
+        }
     }
-    return findModule(modules, "libminecraftpe");
+    return nullptr;
 }
 
 } // namespace

@@ -19,6 +19,8 @@
 #include <string_view>
 #include <vector>
 
+#include "android/ModuleMap.h"
+
 namespace tacz::android {
 
 struct Pattern {
@@ -43,5 +45,14 @@ struct Pattern {
 [[nodiscard]] bool matchesAt(std::span<std::uint8_t const> data,
                              std::size_t                  offset,
                              Pattern const&               pattern) noexcept;
+
+// Absolute addresses of every `pattern` match in `module`'s readable ranges.
+// A match in a read-only file-backed mapping (LeviLauncher maps the whole
+// libminecraftpe.so read-only, and another mod may already have patched the
+// executable copy) is translated through the module load bias and kept only
+// when it lands in an executable mapping. The same address seen through two
+// mappings is reported once.
+[[nodiscard]] std::vector<std::uintptr_t> locatePattern(Module const& module,
+                                                        Pattern const& pattern);
 
 } // namespace tacz::android

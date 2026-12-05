@@ -1,7 +1,9 @@
 #include "android/SignatureScanner.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <cstring>
 
 namespace tacz::android {
 namespace {
@@ -93,13 +95,23 @@ std::vector<std::size_t> scanPattern(std::span<std::uint8_t const> data, Pattern
         return hits; // all-wildcard pattern: matches everywhere
     }
     const std::uint8_t want = pattern.bytes[anchor];
-    for (std::size_t i = 0; i + pattern.bytes.size() <= data.size(); ++i) {
-        if (data[i + anchor] != want) {
-            continue;
+    // Skip with memchr instead of testing every byte: the read-only mapping of a
+    // whole 342 MB library is scanned too, and a byte-at-a-time walk there costs
+    // ~1.5 s at startup.
+    std::size_t const size     = pattern.bytes.size();
+    std::size_t const lastStart = data.size() - size;
+    std::size_t       start     = 0;
+    while (start <= lastStart) {
+        auto const* found = static_cast<std::uint8_t const*>(
+                std::memchr(data.data() + start + anchor, want, data.size() - (start + anchor)));
+        if (found == nullptr) {
+            break;
         }
-        if (matchesAt(data, i, pattern)) {
-            hits.push_back(i);
+        std::size_t const hit = static_cast<std::size_t>(found - data.data()) - anchor;
+        if (matchesAt(data, hit, pattern)) {
+            hits.push_back(hit);
         }
+        start = hit + 1;
     }
     return hits;
 }
@@ -107,6 +119,28 @@ std::vector<std::size_t> scanPattern(std::span<std::uint8_t const> data, Pattern
 std::size_t scanPatternOnce(std::span<std::uint8_t const> data, Pattern const& pattern) {
     auto const hits = scanPattern(data, pattern);
     return hits.empty() ? std::size_t(-1) : hits.front();
+}
+
+std::vector<std::uintptr_t> locatePattern(Module const& module, Pattern const& pattern) {
+    std::vector<std::uintptr_t> hits;
+    if (!isValid(pattern)) {
+        return hits;
+    }
+    for (auto const* range : module.readableRanges()) {
+        auto const ptr  = reinterpret_cast<std::uint8_t const*>(range->start);
+        auto const data = std::span<std::uint8_t const>(ptr, range->size());
+        for (auto const offset : scanPattern(data, pattern)) {
+            bool accepted = false;
+            auto const address =
+                    loadedAddressForHit(module, *range, offset, pattern.bytes.size(), accepted);
+            if (accepted) {
+                hits.push_back(address);
+            }
+        }
+    }
+    std::sort(hits.begin(), hits.end());
+    hits.erase(std::unique(hits.begin(), hits.end()), hits.end());
+    return hits;
 }
 
 } // namespace tacz::android
