@@ -220,8 +220,17 @@ if(TACZ_BUILD_MOD)
 
     if(ANDROID)
         target_link_libraries(${TACZ_MOD_LIBRARY} PRIVATE log android)
+        # Bundle libc++ instead of DT_NEEDED-ing libc++_shared.so: the launcher's
+        # bundled libc++ predates libc++'s floating-point std::from_chars, so a
+        # c++_shared mod dies at dlopen with
+        #   cannot locate symbol "__ndk1::__from_chars_floating_point<double>"
+        # (same recipe as the working SoundPhysics/TaczLean Android ports).
+        target_compile_options(${TACZ_MOD_LIBRARY} PRIVATE
+                -ffunction-sections -fdata-sections)
         target_link_options(${TACZ_MOD_LIBRARY} PRIVATE
-                "-Wl,-z,max-page-size=16384")
+                "-Wl,-z,max-page-size=16384"
+                "-Wl,--gc-sections"
+                "-Wl,--exclude-libs,ALL")
         if(NOT TACZ_LINK_PRELOADER)
             target_link_options(${TACZ_MOD_LIBRARY} PRIVATE
                     "-Wl,--unresolved-symbols=ignore-all")

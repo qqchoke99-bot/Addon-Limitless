@@ -94,11 +94,30 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-28 \
-            -DANDROID_STL=c++_shared \
+            -DANDROID_STL=c++_static \
             -DTACZ_CATALOG_JSON=$PWD/build/catalog/tacz_item_catalog.json
 
       - name: Build and package
         run: cmake --build build/android --target tacz_package -j2
+
+      - name: Verify the mod is self-contained
+        run: |
+          NDK="${{ steps.ndk.outputs.ndk-path }}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SO="$(find build/android -name 'libtacz_android.so' | head -n 1)"
+          echo "so: $SO"
+          "$BIN/llvm-readelf" -d "$SO" | grep -E "NEEDED|SONAME" || true
+          if "$BIN/llvm-readelf" -d "$SO" | grep -q "libc++_shared.so"; then
+            echo "FAIL: libtacz_android.so still depends on libc++_shared.so"
+            exit 1
+          fi
+          echo "--- undefined symbols (demangled):"
+          "$BIN/llvm-nm" -D --undefined-only -C "$SO" || true
+          if "$BIN/llvm-nm" -D --undefined-only -C "$SO" | grep -q "std::"; then
+            echo "FAIL: libtacz_android.so has unresolved std:: symbols"
+            exit 1
+          fi
+          echo "OK: no libc++_shared dependency, no unresolved std:: symbols"
 
       - name: Upload .levipack
         uses: actions/upload-artifact@v4
