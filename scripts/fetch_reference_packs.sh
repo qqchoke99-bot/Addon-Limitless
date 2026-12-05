@@ -14,7 +14,7 @@ set -eu
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST_ROOT="${1:-_reference}"
 REPO="${TACZ_JAVA_REPO:-https://github.com/MCModderAnchor/TACZ.git}"
-LANG_REF="${TACZ_JAVA_LANG_REF:-main}"
+LANG_REF="${TACZ_JAVA_LANG_REF:-1.20.1}"
 
 fetch_pack() {
     ref="$1"   # git tag
@@ -36,6 +36,7 @@ fetch_pack() {
         cp -r "$assets/custom/tacz_default_gun" "$dest/src/main/resources/assets/tacz/custom/"
         for extra in models textures; do
             if [ -d "$assets/$extra" ]; then
+                rm -rf "$dest/src/main/resources/assets/tacz/$extra"
                 cp -r "$assets/$extra" "$dest/src/main/resources/assets/tacz/"
             fi
         done
