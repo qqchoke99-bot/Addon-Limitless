@@ -8,7 +8,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(TACZ_BUILD_TESTS "Build the host unit-test binary" ON)
 option(TACZ_BUILD_MOD "Build the LeviLauncher Android preload-native mod" OFF)
-option(TACZ_LINK_PRELOADER "Link the preloader runtime into the mod (off = resolve at load time)" OFF)
+# ON = record a DT_NEEDED on libpreloader.so so the launcher's bundled preloader
+# satisfies pl::memory::hook at dlopen time (see src/android/PreloaderStub.cpp).
+# OFF = leave the reference unresolved, which fails to load on device.
+option(TACZ_LINK_PRELOADER "Add a DT_NEEDED on libpreloader.so" ON)
 option(TACZ_BUNDLE_GUNPACKS "Bundle packs/gunpacks into the .levipack (large)" OFF)
 
 if(ANDROID)
@@ -216,6 +219,17 @@ if(TACZ_BUILD_MOD)
             GIT_TAG 0.2.3)
     FetchContent_Populate(preloader_android)
 
+    # SONAME-only stand-in for libpreloader.so; see PreloaderStub.cpp.
+    if(ANDROID AND TACZ_LINK_PRELOADER)
+        add_library(tacz_preloader_stub SHARED
+                "${CMAKE_CURRENT_SOURCE_DIR}/src/android/PreloaderStub.cpp")
+        set_target_properties(tacz_preloader_stub PROPERTIES
+                OUTPUT_NAME "preloader"
+                LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/preloader_stub")
+        target_link_options(tacz_preloader_stub PRIVATE
+                "-Wl,-soname,libpreloader.so")
+    endif()
+
     add_library(${TACZ_MOD_LIBRARY} SHARED
             "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/Bridge.cpp"
@@ -245,9 +259,16 @@ if(TACZ_BUILD_MOD)
                 "-Wl,-z,max-page-size=16384"
                 "-Wl,--gc-sections"
                 "-Wl,--exclude-libs,ALL")
-        if(NOT TACZ_LINK_PRELOADER)
+        # pl::memory::hook lives in libpreloader.so. Leave it unresolved at
+        # static link time and let the DT_NEEDED below resolve it at load time;
+        # without that entry dlopen() fails with "cannot locate symbol".
+        target_link_options(${TACZ_MOD_LIBRARY} PRIVATE
+                "-Wl,--unresolved-symbols=ignore-all")
+        if(TACZ_LINK_PRELOADER)
+            add_dependencies(${TACZ_MOD_LIBRARY} tacz_preloader_stub)
             target_link_options(${TACZ_MOD_LIBRARY} PRIVATE
-                    "-Wl,--unresolved-symbols=ignore-all")
+                    "-Wl,--no-as-needed"
+                    "$<TARGET_FILE:tacz_preloader_stub>")
         endif()
     endif()
 

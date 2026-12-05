@@ -153,6 +153,18 @@ jobs:
             echo "FAIL: libtacz_android.so still depends on libc++_shared.so"
             exit 1
           fi
+          # LeviLauncher dlopen()s the mod before it loads the preloader, so the
+          # undefined pl::memory::hook only resolves if libpreloader.so is a
+          # DT_NEEDED of this .so.
+          if ! "$BIN/llvm-readelf" -d "$SO" | grep -q "libpreloader.so"; then
+            echo "FAIL: libtacz_android.so has no DT_NEEDED on libpreloader.so"
+            exit 1
+          fi
+          if ! "$BIN/llvm-readelf" --dyn-syms "$SO" \
+              | grep -q "_ZN2pl6memory4hookEPvS1_PS1_NS0_12HookPriorityE"; then
+            echo "FAIL: pl::memory::hook is not referenced by libtacz_android.so"
+            exit 1
+          fi
           echo "--- undefined symbols (demangled):"
           "$BIN/llvm-nm" -D --undefined-only -C "$SO" || true
           if "$BIN/llvm-nm" -D --undefined-only -C "$SO" | grep -q "std::"; then

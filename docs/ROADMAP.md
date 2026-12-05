@@ -72,6 +72,19 @@ Two on-device issues were hit and fixed along the way — a `dlopen` failure fro
 `PLGetModRegistration` (the registered instance is move-constructed, so loader state must not live
 on the mod object).
 
+The M4 bridge (`src/android/`) is in place: `SignatureScanner` + `ModuleMap` find
+`ClientInstance::update` in `libminecraftpe.so` 1.26.62 by a 40-byte pattern and recover the
+`ClientInstance` vtable from the slot that points at it, then `ClientInstance::hookClientInstanceUpdate`
+installs a `pl::memory::hook` detour and counts ticks.
+
+**Android runtime contract:** LeviLauncher `System.load()`s each mod *before* it calls
+`System.loadLibrary("preloader")`, so a mod with an undefined `pl::memory::hook` dies in `dlopen` with
+`cannot locate symbol "_ZN2pl6memory4hookEPvS1_PS1_NS0_12HookPriorityE"`. `libtacz_android.so`
+therefore carries a `DT_NEEDED` on `libpreloader.so` (via the SONAME-only `tacz_preloader_stub`
+target, the same mechanism the working Android ports use) so the dynamic linker loads the launcher's
+bundled preloader as a dependency and resolves the hook API from it. `TACZ_LINK_PRELOADER=OFF` drops
+that entry and the mod stops loading.
+
 Because (2) and (3) can only be validated on a device, writing that bridge from this sandbox would
 produce code that has never been compiled or run — it would likely not load. The honest sequence is
 M2 first, then one milestone at a time with on-device logcat checks.
