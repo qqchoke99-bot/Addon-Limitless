@@ -91,6 +91,16 @@ disk — the game kept loading the previous pack. `manifest.json.in` now declare
 `"overwrite_folders": ["resources"]`, and CI asserts it is present. For a clean install, delete
 `<mods>/TaCZ Bedrock Android/` before importing.
 
+**Second caveat (also fixed):** the *resource* pack carries the item icons
+(`textures/item_texture.json` + `textures/items/*.png`) and the `texts/*.lang`
+entries with the display names. LeviLauncher only adds resources to
+`global_resource_packs.json`; if that list or the world's
+`world_resource_packs.json` does not reference the RP, every generated item
+renders its raw lang key (`item.tacz:gun_timeless50`) with a missing icon.
+`WorldPackActivator` therefore also writes `world_resource_packs.json`, and logs
+the current contents of `global_resource_packs.json` on every load so a missing
+entry is visible in logcat.
+
 `src/android/WorldPackActivator.{h,cpp}` closes that gap: at `enable()` it reads this mod's own
 `resources/minecraft_behavior_packs/*/manifest.json`, then appends `{pack_id, version}` to
 `world_behavior_packs.json` of every world under `<game data>/minecraftWorlds/` (the game data

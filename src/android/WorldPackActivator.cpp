@@ -1,7 +1,5 @@
 #include "android/WorldPackActivator.h"
 
-#include <unistd.h>
-
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
@@ -17,9 +15,23 @@ namespace {
 namespace fs = std::filesystem;
 
 struct PackRef {
-    std::string   uuid;
-    std::vector<int> version;
+    std::string         uuid;
+    std::vector<int>    version;
 };
+
+enum class PackKind { Behavior, Resource };
+
+char const* worldFileName(PackKind kind) {
+    return kind == PackKind::Behavior ? "world_behavior_packs.json" : "world_resource_packs.json";
+}
+
+char const* bundledRootName(PackKind kind) {
+    return kind == PackKind::Behavior ? "minecraft_behavior_packs" : "minecraft_resource_packs";
+}
+
+char const* logName(PackKind kind) {
+    return kind == PackKind::Behavior ? "behavior" : "resource";
+}
 
 // `<game data>/mods/<mod folder>` -> `<game data>`.
 fs::path gameDataDirFor(fs::path const& modRootPath) {
@@ -27,9 +39,9 @@ fs::path gameDataDirFor(fs::path const& modRootPath) {
     return modsDir.parent_path();                      // <game data>
 }
 
-std::vector<PackRef> readBundledPacks(fs::path const& modRootPath) {
+std::vector<PackRef> readBundledPacks(fs::path const& modRootPath, PackKind kind) {
     std::vector<PackRef> out;
-    auto const root = modRootPath / "resources" / "minecraft_behavior_packs";
+    auto const root = modRootPath / "resources" / bundledRootName(kind);
     std::error_code ec;
     if (!fs::is_directory(root, ec) || ec) {
         return out;
@@ -39,8 +51,7 @@ std::vector<PackRef> readBundledPacks(fs::path const& modRootPath) {
             ec.clear();
             continue;
         }
-        auto const manifest = entry.path() / "manifest.json";
-        std::ifstream in(manifest);
+        std::ifstream in(entry.path() / "manifest.json");
         if (!in) {
             continue;
         }
@@ -62,6 +73,9 @@ std::vector<PackRef> readBundledPacks(fs::path const& modRootPath) {
             // A malformed manifest is skipped; the launcher would not install it either.
         }
     }
+    std::sort(out.begin(), out.end(), [](PackRef const& a, PackRef const& b) {
+        return a.uuid < b.uuid;
+    });
     return out;
 }
 
@@ -72,13 +86,9 @@ std::string lower(std::string text) {
     return text;
 }
 
-std::string quote(std::string const& text) {
-    return nlohmann::json(text).dump();
-}
-
 std::string renderEntry(PackRef const& pack) {
     std::string out = "{\"pack_id\":";
-    out += quote(pack.uuid);
+    out += nlohmann::json(pack.uuid).dump();
     out += ",\"version\":[";
     for (size_t i = 0; i < pack.version.size(); ++i) {
         if (i != 0) out += ',';
@@ -161,12 +171,14 @@ WorldPackActivation activateBundledBehaviorPacks(
 ) {
     WorldPackActivation result;
 
-    auto const packs = readBundledPacks(modRootPath);
-    result.packsFound = packs.size();
-    if (packs.empty()) {
+    auto const behavior = readBundledPacks(modRootPath, PackKind::Behavior);
+    auto const resource = readBundledPacks(modRootPath, PackKind::Resource);
+    result.behaviorPacksFound = behavior.size();
+    result.resourcePacksFound = resource.size();
+    if (behavior.empty() && resource.empty()) {
         return result;
     }
-    logger.info("TaCZ: {} bundled behavior pack(s) to activate", packs.size());
+    logger.info("TaCZ: bundled packs: {} behavior, {} resource", behavior.size(), resource.size());
 
     auto const gameData = gameDataDirFor(modRootPath);
     auto const worlds   = gameData / "minecraftWorlds";
@@ -183,20 +195,54 @@ WorldPackActivation activateBundledBehaviorPacks(
             continue;
         }
         ++result.worldsScanned;
-        auto const file = entry.path() / "world_behavior_packs.json";
-        std::string error;
-        if (updateWorldFile(file, packs, error)) {
+        auto const worldName = entry.path().filename().string();
+
+        for (auto const kind : {PackKind::Behavior, PackKind::Resource}) {
+            auto const& packs = kind == PackKind::Behavior ? behavior : resource;
+            if (packs.empty()) {
+                continue;
+            }
+            std::string error;
+            if (!updateWorldFile(entry.path() / worldFileName(kind), packs, error)) {
+                if (!error.empty()) {
+                    logger.warn("TaCZ: {}: {}", worldName, error);
+                }
+                continue;
+            }
             ++result.worldsUpdated;
-            result.packsActivated += packs.size();
-            logger.info("TaCZ: activated {} behavior pack(s) for world {}",
-                        packs.size(), entry.path().filename().string());
-        } else if (!error.empty()) {
-            logger.warn("TaCZ: {}", error);
+            if (kind == PackKind::Behavior) {
+                result.behaviorPacksActivated += packs.size();
+            } else {
+                result.resourcePacksActivated += packs.size();
+            }
+            logger.info("TaCZ: activated {} {} pack(s) for world {}",
+                        packs.size(), logName(kind), worldName);
         }
     }
 
+    // Diagnostic: the launcher maintains the global resource-pack list, and a
+    // missing entry here is the usual reason item icons and names do not show.
+    auto const globalFile = gameData / "minecraftpe" / "global_resource_packs.json";
+    if (std::error_code ec; fs::is_regular_file(globalFile, ec) && !ec) {
+        try {
+            auto document = nlohmann::json::parse(std::ifstream(globalFile), nullptr, false);
+            std::string ids;
+            for (auto const& entry : document) {
+                if (entry.is_object() && entry.contains("pack_id")) {
+                    if (!ids.empty()) ids += ", ";
+                    ids += entry.at("pack_id").get<std::string>();
+                }
+            }
+            logger.info("TaCZ: {} = [{}]", globalFile.string(), ids);
+        } catch (std::exception const& error) {
+            logger.warn("TaCZ: cannot parse {}: {}", globalFile.string(), error.what());
+        }
+    } else {
+        logger.warn("TaCZ: {} is missing", globalFile.string());
+    }
+
     if (result.worldsScanned == 0) {
-        logger.info("TaCZ: no worlds found yet; behavior packs activate on world creation");
+        logger.info("TaCZ: no worlds found yet; packs activate on world creation");
     }
     return result;
 }

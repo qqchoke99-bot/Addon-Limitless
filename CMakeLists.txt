@@ -184,7 +184,8 @@ if(TACZ_BUILD_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests"
             "${doctest_SOURCE_DIR}")
     target_compile_definitions(tacz_host_tests PRIVATE
-            TACZ_DEFAULT_PACK_DIR="${TACZ_DEFAULT_PACK_DIR}")
+            TACZ_DEFAULT_PACK_DIR="${TACZ_DEFAULT_PACK_DIR}"
+            TACZ_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     target_compile_definitions(tacz_host_tests PRIVATE
             TACZ_RP_TEXTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/packs/resource_packs/tacz_rp/texts"
             TACZ_GUNPACK_DIR="${CMAKE_CURRENT_SOURCE_DIR}/packs/gunpacks/tacz_default_gun"

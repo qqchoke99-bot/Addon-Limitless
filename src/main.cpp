@@ -96,8 +96,10 @@ void runPackLoad(pl::log::Logger& logger, std::vector<fs::path> paths, fs::path 
     // every `tacz:*` item must be referenced by each world. Do this before the
     // worlds load; it is idempotent and only touches this mod's own packs.
     auto const activation = tacz::android::activateBundledBehaviorPacks(logger, modRootPath);
-    logger.info("TaCZ: behavior-pack activation: {} world(s) scanned, {} updated, {} pack(s) activated",
-                activation.worldsScanned, activation.worldsUpdated, activation.packsActivated);
+    logger.info("TaCZ: pack activation: {} world(s) scanned, {} updated, "
+                "{} behavior pack(s) activated, {} resource pack(s) activated",
+                activation.worldsScanned, activation.worldsUpdated,
+                activation.behaviorPacksActivated, activation.resourcePacksActivated);
 
     auto registry = std::make_unique<tacz::pack::GunPackRegistry>();
     bool loadedAny = false;
