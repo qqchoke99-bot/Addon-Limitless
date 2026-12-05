@@ -790,13 +790,15 @@ TEST_CASE("Third-person hand alignment zeroes individual non-finite translation 
             auto expected = valid;
             input.translation[axis] = invalid;
             expected.translation[axis] = 0.f;
-            CHECK(model::handAlignmentMatrix(input) == model::handAlignmentMatrix(expected));
+            // Tolerance-based: with FMA contraction (GCC 15 / x86-64-v3) the two
+            // inlined evaluations of the rotation factor can differ by 1 ULP.
+            checkMatrix(model::handAlignmentMatrix(input), model::handAlignmentMatrix(expected));
 
             input = valid;
             expected = valid;
             input.rotationDeg[axis] = invalid;
             expected.rotationDeg[axis] = 0.f;
-            CHECK(model::handAlignmentMatrix(input) == model::handAlignmentMatrix(expected));
+            checkMatrix(model::handAlignmentMatrix(input), model::handAlignmentMatrix(expected));
         }
     }
 }
