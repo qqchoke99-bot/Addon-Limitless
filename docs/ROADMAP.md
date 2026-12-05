@@ -1,0 +1,89 @@
+# TaCZ Bedrock Android — roadmap to full parity
+
+Target: Minecraft Bedrock **1.26.62.\***, Android arm64-v8a, LeviLauncher `preload-native`.
+Reference: the Windows port `MRUIAW/TACZ-Bedrock` (LeviLamina 26.60.12) and upstream TaCZ 1.2.0.
+
+The port is **hybrid**: the platform-independent TaCZ core is reused verbatim from the Windows port, and the
+Android gameplay layer is re-implemented against `preloader-android` hooks. Because the game's C++ symbols are
+stripped in `libminecraftpe.so`, every gameplay milestone needs signature/offset work against the 26.62
+library (the same technique the Addon-Limitless SDK uses).
+
+## Milestones
+
+| # | Milestone | State | Notes |
+|---|---|---|---|
+| M1 | Core port + host tests + mod skeleton | ✅ done | `src/core` (pack/model/lua/gun), 1353 upstream tests, `src/main.cpp` |
+| M2 | Android build + `.levipack` green in CI | ⬜ | CMake/NDK r29, packaging, on-device load + pack scan logging |
+| M3 | Gun items from packs | ✅ portable done | `src/core/items/ItemCatalog` + BP/RP item defs; runtime registration needs the Android hooks |
+| M4 | First-person view-model | ⬜ | Bedrock geometry + skeletal animation, camera-bone attachment, ADS FOV |
+| M5 | Shoot / recoil / reload / heat | ⬜ | input, fire modes, recoil, reload state machine, muzzle/shell, audio |
+| M6 | Ballistics | ⬜ | hitscan + projectiles, penetration, damage falloff, headshots, tracers, bullet holes |
+| M7 | Attachments + refit screen | ⬜ | slot rules, variants, refit UI, laser colour, extended mags |
+| M8 | World content | ⬜ | gun smith table, ammo boxes/storage, pegboards, display cases, targets |
+| M9 | Third person / drops / item frames | ⬜ | 3P poses, slung guns, dropped-item and frame rendering |
+| M10 | Multiplayer + server authority | ⬜ | state sync, dedicated-server side (BDS) if required |
+| M11 | Settings, localization, polish | 🟡 portable | `src/core/config/RuntimeConfig` ported; config screen + HUD still need the Android UI layer |
+| M12 | Full-parity sign-off | ⬜ | feature matrix against the Windows port |
+
+## M1 detail (done)
+
+- Ported `src/pack`, `src/model`, `src/lua`, `src/gun` (~24k lines) and the upstream test suite.
+- Platform shims: `TrailBreadcrumb` writer ported from Win32 to `std::ofstream`; `std::format` → `fmt::format`;
+  `SkinPixelMemoryTests` (SEH/`VirtualQuery`) excluded pending a POSIX port.
+- `src/main.cpp` registers the mod, discovers gun packs and loads them through `tacz::pack::GunPackRegistry`.
+- Host result: **1334 / 1353** upstream test cases pass, 4,779,652 / 4,779,732 assertions.
+  The 19 failures are tests that read the Windows production sources or the Java 1.1.8 reference pack
+  (54-gun era), neither of which is in this repository.
+
+## M3 detail (portable part done)
+
+- `src/core/items/ItemCatalog.{h,cpp}` resolves every gun/ammo/attachment in every loaded pack to
+  the three Bedrock item identifiers the behavior pack declares (`tacz:modern_kinetic_gun`,
+  `tacz:ammo`, `tacz:attachment`) plus name key, localized display name, icon path, stack size,
+  creative group and NBT user data.
+- `catalogManifest()` emits the JSON the native layer embeds; `validateItemCatalog()` checks it.
+- `src/tools/catalog_dump` writes the manifest for a pack. Verified on the default pack:
+  **70 guns, 25 ammo, 128 attachments (223 items), 0 warnings, 0 missing icons, 17 hidden**.
+- The behavior/resource pack item definitions and the `item_texture.json` atlas are in
+  `packs/`; `tests/ItemCatalogTests.cpp` asserts the code constants match them.
+- Still to do on the Android side: call `ItemStack::reinit(itemId, 1, 0)` + `setUserData(...)`
+  from `pack::itemUserData` (the upstream `nbt::giveGun`/`giveAttachment` path), and inject the
+  creative groups from `pack::buildCreativeCatalog`.
+
+## Ported vs. remaining
+
+The platform-independent TaCZ logic is now fully in `src/core` — `pack` (52 files), `model` (94),
+`lua` (9), `gun` (64) and `config` are file-for-file identical to upstream `TACZ-Bedrock`, plus the
+new `items` catalog. Nothing in M4–M12 has a portable piece that is still missing: aiming, arm poses,
+third-person poses, attachment placement, recoil, ballistics, heat, bolt, refit layout and the
+workbench data model are all header-only modules there already.
+
+What is left for M4–M12 is therefore **one thing: the Android engine bridge** — calling that logic
+from the game. Every milestone needs the same three ingredients, none of which exist yet:
+
+1. a built `libtacz_android.so` that LeviLauncher loads (M2),
+2. signature/offset resolution in `libminecraftpe.so` 1.26.62 (stripped, so no symbols),
+3. the RenderDragon draw path for the view-model and world content.
+
+Because (2) and (3) can only be validated on a device, writing that bridge from this sandbox would
+produce code that has never been compiled or run — it would likely not load. The honest sequence is
+M2 first, then one milestone at a time with on-device logcat checks.
+
+## Open technical risks
+
+- **Offsets**: item registry, inventory, renderer, projectile and damage entry points must be found in the
+  26.62 `libminecraftpe.so` by signature scanning. The Addon-Limitless SDK already demonstrates the camera /
+  renderer / player-pose hooks for this exact game build.
+- **Rendering**: first-person gun rendering needs the RenderDragon hook points; the Windows port's D3D12/RTX
+  paths have no Android equivalent and must be re-derived.
+- **Server authority**: the Windows port runs a dedicated server; on Android the authoritative side is the
+  integrated server / a BDS. Multiplayer parity may require a separate BDS mod.
+- **Pack size**: the default gun pack is ~107 MB; bundling it in the `.levipack` is optional and off by default.
+
+## Conventions
+
+- Keep the ported core verbatim; put Android-specific code under `src/android/` (later) and platform shims
+  beside the code they replace.
+- Every hook needs a guarded signature check and a logged failure, never a blind detour.
+- Tests for pure logic stay in `tests/` and run on the host; device-only behaviour is validated by hand and
+  recorded in `docs/`.

@@ -1,0 +1,88 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master, "arena/*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  NDK_VERSION: "r29"
+
+jobs:
+  host-tests:
+    name: Host unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build git
+
+      - name: Fetch default gun pack
+        run: ./scripts/fetch_gunpack.sh
+
+      - name: Point reference tests at the bundled pack
+        run: |
+          mkdir -p _reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom
+          mkdir -p _reference/TACZ-1.1.8/src/main/resources/assets/tacz/custom
+          ln -s "$PWD/packs/gunpacks/tacz_default_gun" _reference/TACZ-1.2.0/src/main/resources/assets/tacz/custom/tacz_default_gun
+          ln -s "$PWD/packs/gunpacks/tacz_default_gun" _reference/TACZ-1.1.8/src/main/resources/assets/tacz/custom/tacz_default_gun
+          ln -s "$PWD/resources/tacz/models" _reference/TACZ-1.2.0/src/main/resources/assets/tacz/models
+          ln -s "$PWD/resources/tacz/textures" _reference/TACZ-1.2.0/src/main/resources/assets/tacz/textures
+          ln -s "$PWD/resources/tacz/textures" _reference/TACZ-1.1.8/src/main/resources/assets/tacz/textures
+
+      - name: Configure
+        run: cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build/host --target tacz_host_tests -j2
+
+      - name: Test
+        run: ctest --test-dir build/host --output-on-failure
+
+  android-mod:
+    name: Android preload-native mod
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up NDK r29
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+
+      - name: Fetch default gun pack
+        run: ./scripts/fetch_gunpack.sh
+
+      - name: Build the host catalog tool
+        run: |
+          cmake -S . -B build/catalog -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/catalog --target tacz_catalog_dump -j2
+          build/catalog/tacz_catalog_dump \
+            --pack packs/gunpacks/tacz_default_gun \
+            --locale en_us \
+            --out build/catalog/tacz_item_catalog.json
+
+      - name: Configure
+        run: |
+          cmake -S . -B build/android -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-28 \
+            -DANDROID_STL=c++_shared \
+            -DTACZ_CATALOG_JSON=$PWD/build/catalog/tacz_item_catalog.json
+
+      - name: Build and package
+        run: cmake --build build/android --target tacz_package -j2
+
+      - name: Upload .levipack
+        uses: actions/upload-artifact@v4
+        with:
+          name: tacz-android-levipack
+          path: build/android/*.levipack
+          if-no-files-found: error
