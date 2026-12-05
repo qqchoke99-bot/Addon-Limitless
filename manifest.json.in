@@ -5,5 +5,6 @@
   "version": "@TACZ_MOD_VERSION@",
   "entry": "lib@TACZ_MOD_LIBRARY@.so",
   "minecraft_versions": @TACZ_MOD_MINECRAFT_VERSIONS@,
+  "overwrite_folders": ["resources"],
   "description": "Timeless and Classics Zero (TaCZ) 1.2.0 ported to Minecraft Bedrock 1.26.62 Android (LeviLauncher)."
 }

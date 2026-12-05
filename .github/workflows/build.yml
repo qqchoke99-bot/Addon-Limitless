@@ -195,6 +195,15 @@ jobs:
             "tacz_android/resources/minecraft_resource_packs/tacz_rp/manifest.json"; do
             unzip -l "$PACK" | grep -q "$want" || { echo "FAIL: $want missing from $PACK"; exit 1; }
           done
+          # Re-importing a levipack over an existing install only replaces files the
+          # manifest lists in overwrite_files/overwrite_folders (plus manifest.json
+          # and the entry .so). Without this the bundled behavior/resource packs
+          # stay stale on disk and the game keeps loading the old items.
+          if ! unzip -p "$PACK" tacz_android/manifest.json \
+              | grep -q '"overwrite_folders"'; then
+            echo "FAIL: manifest.json declares no overwrite_folders; bundled packs will go stale"
+            exit 1
+          fi
           # LeviLauncher's isValidZipModPackage requires exactly one .so.
           SOS=$(unzip -l "$PACK" | grep -c "\.so$")
           echo "shared objects in pack: $SOS"

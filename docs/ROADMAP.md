@@ -83,6 +83,14 @@ cannot be reused. Registration is therefore **declarative**:
 behavior-pack list (`global_behavior_packs.json` does not exist in 1.26.62), so a behavior
 pack must be referenced by each world's `world_behavior_packs.json`.
 
+**Update path caveat (fixed):** LeviLauncher re-importing a `.levipack` over an existing install
+uses `FileHandler.canReplaceImportedPath`, which only replaces `manifest.json`, the entry `.so`,
+and paths listed in the manifest's `overwrite_files` / `overwrite_folders`. Our manifest declared
+neither, so a re-import updated the `.so` but left the *old* `resources/minecraft_*_packs` tree on
+disk — the game kept loading the previous pack. `manifest.json.in` now declares
+`"overwrite_folders": ["resources"]`, and CI asserts it is present. For a clean install, delete
+`<mods>/TaCZ Bedrock Android/` before importing.
+
 `src/android/WorldPackActivator.{h,cpp}` closes that gap: at `enable()` it reads this mod's own
 `resources/minecraft_behavior_packs/*/manifest.json`, then appends `{pack_id, version}` to
 `world_behavior_packs.json` of every world under `<game data>/minecraftWorlds/` (the game data
