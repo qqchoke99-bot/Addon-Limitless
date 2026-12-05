@@ -66,9 +66,11 @@ FetchContent_Populate(sol2)
 FetchContent_Populate(doctest)
 FetchContent_Populate(lua)
 
-# zlib ships a real CMake project; build it as a static library.
+# zlib ships a real CMake project; build it as a static library. Its own test suite
+# must not leak into CTest, otherwise `ctest` runs 18 zlib tests instead of ours.
 set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(zlib)
 
 # Lua 5.4 is plain C with no CMakeLists; compile the interpreter-free sources.
@@ -166,6 +168,7 @@ endif()
 # Host unit tests (the upstream tacz-tests suite, run natively)
 # ---------------------------------------------------------------------------
 if(TACZ_BUILD_TESTS)
+    set(BUILD_TESTING ON CACHE BOOL "" FORCE)
     enable_testing()
     file(GLOB_RECURSE TACZ_TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp")
     # Windows-only skin-memory probe (SEH + VirtualQuery); ported separately.
