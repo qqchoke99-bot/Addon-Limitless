@@ -99,7 +99,11 @@ jobs:
             UI, languages) for Minecraft Bedrock 1.26.62. Import `tacz_bedrock.mcaddon`
             (both) or the two `.mcpack` files into LeviLauncher, then enable them for the
             world. The behavior pack depends on the resource pack.
-          files: build/addon_packs/*.mcpack
+          # tacz_bedrock.mcaddon (both packs in one file) is built by the same
+          # step, so publish it alongside the two .mcpack files.
+          files: |
+            build/addon_packs/*.mcpack
+            build/addon_packs/*.mcaddon
 
   android-mod:
     name: Android preload-native mod
