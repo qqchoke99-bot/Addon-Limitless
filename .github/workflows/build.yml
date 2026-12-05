@@ -33,7 +33,7 @@ jobs:
         run: cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build/host --target tacz_host_tests -j2
+        run: cmake --build build/host --target tacz_host_tests tacz_catalog_dump -j2
 
       - name: Test
         run: ctest --test-dir build/host --output-on-failure
