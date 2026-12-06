@@ -14,6 +14,9 @@ permissions:
 
 jobs:
   host-tests:
+    # Allow an explicitly requested device-package-only build without rerunning
+    # the long host suite; normal pushes and pull requests still run it.
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[android-only]')
     name: Host unit tests
     runs-on: ubuntu-latest
     steps:
@@ -161,27 +164,29 @@ jobs:
           BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
           SO="$(find build/android -name 'libtacz_android.so' | head -n 1)"
           echo "so: $SO"
-          "$BIN/llvm-readelf" -d "$SO" | grep -E "NEEDED|SONAME" || true
-          if "$BIN/llvm-readelf" -d "$SO" | grep -q "libc++_shared.so"; then
-            echo "FAIL: libtacz_android.so still depends on libc++_shared.so"
+          "$BIN/llvm-readelf" -d "$SO" > build/android/dynamic.txt
+          "$BIN/llvm-readelf" --wide --dyn-syms "$SO" > build/android/dynsyms.txt
+          "$BIN/llvm-nm" -D --undefined-only -C "$SO" > build/android/undefined.txt
+          grep -E "NEEDED|SONAME" build/android/dynamic.txt || true
+          if grep -q "libc++_shared.so" build/android/dynamic.txt; then
+            echo "::error::libtacz_android.so still depends on libc++_shared.so"
             exit 1
           fi
           # LeviLauncher dlopen()s the mod before it loads the preloader, so the
           # undefined pl::memory::hook only resolves if libpreloader.so is a
           # DT_NEEDED of this .so.
-          if ! "$BIN/llvm-readelf" -d "$SO" | grep -q "libpreloader.so"; then
-            echo "FAIL: libtacz_android.so has no DT_NEEDED on libpreloader.so"
+          if ! grep -q "libpreloader.so" build/android/dynamic.txt; then
+            echo "::error::libtacz_android.so has no DT_NEEDED on libpreloader.so"
             exit 1
           fi
-          if ! "$BIN/llvm-readelf" --dyn-syms "$SO" \
-              | grep -q "_ZN2pl6memory4hookEPvS1_PS1_NS0_12HookPriorityE"; then
-            echo "FAIL: pl::memory::hook is not referenced by libtacz_android.so"
+          if ! grep -q "_ZN2pl6memory4hookEPvS1_PS1_NS0_12HookPriorityE" build/android/dynsyms.txt; then
+            echo "::error::pl::memory::hook is not referenced by libtacz_android.so"
             exit 1
           fi
           echo "--- undefined symbols (demangled):"
-          "$BIN/llvm-nm" -D --undefined-only -C "$SO" || true
-          if "$BIN/llvm-nm" -D --undefined-only -C "$SO" | grep -q "std::"; then
-            echo "FAIL: libtacz_android.so has unresolved std:: symbols"
+          cat build/android/undefined.txt
+          if grep -q "std::" build/android/undefined.txt; then
+            echo "::error::libtacz_android.so has unresolved std:: symbols"
             exit 1
           fi
           echo "OK: no libc++_shared dependency, no unresolved std:: symbols"
@@ -190,12 +195,13 @@ jobs:
         run: |
           PACK="$(find build/android -name '*.levipack' | head -n 1)"
           echo "pack: $PACK"
-          unzip -l "$PACK" | grep -E "resources/minecraft_(behavior|resource)_packs/" | awk '{print $4}' \
+          unzip -l "$PACK" > build/android/archive-list.txt
+          grep -E "resources/minecraft_(behavior|resource)_packs/" build/android/archive-list.txt | awk '{print $4}' \
             | cut -d/ -f1-3 | sort -u
           for want in \
             "tacz_android/resources/minecraft_behavior_packs/tacz_bp/manifest.json" \
             "tacz_android/resources/minecraft_resource_packs/tacz_rp/manifest.json"; do
-            unzip -l "$PACK" | grep -q "$want" || { echo "FAIL: $want missing from $PACK"; exit 1; }
+            grep -q "$want" build/android/archive-list.txt || { echo "::error::$want missing from $PACK"; exit 1; }
           done
           # Re-importing a levipack over an existing install only replaces files the
           # manifest lists in overwrite_files/overwrite_folders (plus manifest.json
@@ -208,15 +214,15 @@ jobs:
           fi
           # The levipack must be a complete install: the default gun pack ships inside
           # it, otherwise the mod has no guns to register on a fresh device.
-          if ! unzip -l "$PACK" | grep -q "tacz_android/data/gunpacks/tacz_default_gun/gunpack.meta.json"; then
+          if ! grep -q "tacz_android/data/gunpacks/tacz_default_gun/gunpack.meta.json" build/android/archive-list.txt; then
             echo "FAIL: the default gun pack is not bundled in $PACK"
             exit 1
           fi
-          GUNPACK_FILES=$(unzip -l "$PACK" | grep -c "tacz_android/data/gunpacks/")
+          GUNPACK_FILES=$(grep -c "tacz_android/data/gunpacks/" build/android/archive-list.txt)
           echo "bundled gun pack files: $GUNPACK_FILES"
           [ "$GUNPACK_FILES" -gt 4000 ] || { echo "FAIL: gun pack looks truncated"; exit 1; }
           # LeviLauncher's isValidZipModPackage requires exactly one .so.
-          SOS=$(unzip -l "$PACK" | grep -c "\.so$")
+          SOS=$(grep -c "\.so$" build/android/archive-list.txt)
           echo "shared objects in pack: $SOS"
           [ "$SOS" = "1" ] || { echo "FAIL: expected exactly one .so"; exit 1; }
           echo "OK: packs bundled, exactly one .so"
