@@ -39,3 +39,18 @@ TEST_CASE("reload feed plan handles fuel and infinite reserves without overconsu
     r.capacity = 10;
     CHECK_FALSE(gun::planReloadFeed(r, -1));
 }
+
+TEST_CASE("reload planning rejects unsupported or inconsistent requests") {
+    gun::ReloadFeedRequest r{{pack::ItemKind::Gun, {"tacz", "test"}}, {0, false}, 10,
+                              pack::Bolt::ClosedBolt, pack::FeedType::Manual, true, false};
+    CHECK_FALSE(gun::planReloadFeed(r, 10));
+    r.feed = pack::FeedType::Inventory;
+    CHECK_FALSE(gun::planReloadFeed(r, 10));
+    r.feed = pack::FeedType::Magazine;
+    r.before.barrel = true;
+    CHECK_FALSE(gun::planReloadFeed(r, 10));
+    r.empty = false;
+    REQUIRE(gun::planReloadFeed(r, 10));
+    r.bolt = static_cast<pack::Bolt>(99);
+    CHECK_FALSE(gun::planReloadFeed(r, 10));
+}

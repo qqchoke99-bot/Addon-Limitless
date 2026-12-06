@@ -50,6 +50,13 @@ public:
         return std::nullopt;
     }
 
+    // Commit exactly one inventory-fed round, validating the same stack and
+    // reserve revision. A non-Ok result performs no mutation. nullopt means
+    // stale state or unsupported; callers discard their earlier item snapshot.
+    virtual std::optional<gun::InventoryShotPlan> commitInventoryShot(gun::InventoryShotRequest const&) {
+        return std::nullopt;
+    }
+
     virtual glm::dvec3 eyePosition() = 0;
     virtual glm::dvec3 lookDirection() = 0;
     virtual std::uint64_t localPlayerId() = 0;

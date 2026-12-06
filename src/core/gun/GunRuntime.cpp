@@ -215,19 +215,20 @@ bool GunRuntime::tick(int64_t nowMs, bool inWater, CommitReloadFeed const& commi
 }
 
 ShotEvent GunRuntime::tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
-    PlayerGunContext const& context) {
-    return shootRound(eyePosition, direction, context, std::nullopt);
+    PlayerGunContext const& context, CommitInventoryShot const& commitInventory) {
+    return shootRound(eyePosition, direction, context, std::nullopt, commitInventory);
 }
 
 ShotEvent GunRuntime::tryBurstFollowUp(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
-    PlayerGunContext const& context, float preparedInaccuracy) {
+    PlayerGunContext const& context, float preparedInaccuracy, CommitInventoryShot const& commitInventory) {
     if (!held_ || held_->fireMode != FireMode::Burst || !std::isfinite(preparedInaccuracy) ||
         preparedInaccuracy < 0) return {};
-    return shootRound(eyePosition, direction, context, preparedInaccuracy);
+    return shootRound(eyePosition, direction, context, preparedInaccuracy, commitInventory);
 }
 
 ShotEvent GunRuntime::shootRound(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
-    PlayerGunContext const& context, std::optional<float> burstInaccuracy) {
+    PlayerGunContext const& context, std::optional<float> burstInaccuracy,
+    CommitInventoryShot const& commitInventory) {
     ShotEvent event;
     if (!held_) {
         event.check = ShotCheck::NoAmmo;
@@ -260,14 +261,29 @@ ShotEvent GunRuntime::shootRound(glm::dvec3 const& eyePosition, glm::dvec3 const
         return event;
     }
 
-    auto check = burstInaccuracy ? ShotCheck::Ok : prepareShot(bolt, held.ammo);
-    event.check = check;
-    if (check != ShotCheck::Ok) {
-        return event;
-    }
-    if (!reduceAmmoOnce(bolt, held.ammo)) {
-        event.check = ShotCheck::NoAmmo;
-        return event;
+    if (data.reload.type == pack::FeedType::Inventory) {
+        // Do not interpret a stale/fake magazine as inventory, even when a chamber
+        // appears loaded. Only the authoritative adapter may commit this round.
+        if (!commitInventory) { event.check = ShotCheck::NoAmmo; return event; }
+        InventoryShotRequest request{held.identity, held.ammo, bolt, !burstInaccuracy};
+        auto result = commitInventory(request);
+        if (!result || result->after.magazine < 0 || result->reserveConsumed < 0 ||
+            (result->check != ShotCheck::Ok && result->check != ShotCheck::NoAmmo &&
+             result->check != ShotCheck::NeedBolt)) {
+            event.check = ShotCheck::NoAmmo;
+            return event;
+        }
+        event.check = result->check;
+        if (event.check != ShotCheck::Ok) return event;
+        held.ammo = result->after;
+    } else {
+        auto check = burstInaccuracy ? ShotCheck::Ok : prepareShot(bolt, held.ammo);
+        event.check = check;
+        if (check != ShotCheck::Ok) return event;
+        if (!reduceAmmoOnce(bolt, held.ammo)) {
+            event.check = ShotCheck::NoAmmo;
+            return event;
+        }
     }
 
     // Ammo is committed; the shot happens.

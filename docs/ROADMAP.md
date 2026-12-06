@@ -23,8 +23,11 @@ map generated item identifiers and TaCZ gun-state fields, rejecting ambiguous id
 and malformed values; they do not yet read or write Bedrock ItemStack/NBT objects. The
 `hold_to_aim` and `auto_reload` settings are wired to input/session policy. The
 host session schedules bounded burst follow-up rounds and handles default reload phase
-timing and heat cooling, and has a fail-closed reload transaction interface. It does not
-run each gun's Lua reload/shot/heat logic or consume real inventory.
+timing and heat cooling, and has fail-closed reload and inventory-fed-shot transaction
+interfaces. The default minigun's inventory-fed path now consumes reserve through a
+host fake, including per-round burst consumption; native Android has no implementation
+of either transaction. The session does not run each gun's Lua reload/shot/heat logic
+or consume real inventory.
 Ammunition authority, real held-item detection and actual sound/projectile output are
 still missing, so these changes do not establish parity.
 

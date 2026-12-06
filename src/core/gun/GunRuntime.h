@@ -33,6 +33,7 @@
 
 #include "gun/GunStats.h"
 #include "gun/HeatRules.h"
+#include "gun/InventoryShotPlan.h"
 #include "gun/InstalledAttachments.h"
 #include "gun/RecoilPush.h"
 #include "gun/Reload.h"
@@ -128,15 +129,19 @@ public:
     using CommitReloadFeed = std::function<std::optional<GunAmmo>(ReloadFeedRequest const&)>;
     bool tick(int64_t nowMs, bool inWater = false, CommitReloadFeed const& commitFeed = {});
 
+    // Inventory-fed guns require a transaction which validates the held stack and
+    // commits both reserve and chamber together. nullopt means unavailable/stale.
+    using CommitInventoryShot = std::function<std::optional<InventoryShotPlan>(InventoryShotRequest const&)>;
     // The trigger. `direction` is the shooter's look vector; spread is applied here.
     ShotEvent tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
-        PlayerGunContext const& context);
+        PlayerGunContext const& context, CommitInventoryShot const& commitInventory = {});
 
     // A scheduled round in the already accepted burst. It consumes one round but
     // does not restart the trigger cooldown; the preparation-time inaccuracy is
     // retained across rounds. Caller owns selection/lifetime and scheduling checks.
     ShotEvent tryBurstFollowUp(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
-        PlayerGunContext const& context, float preparedInaccuracy);
+        PlayerGunContext const& context, float preparedInaccuracy,
+        CommitInventoryShot const& commitInventory = {});
 
     // Persisted item NBT: magazine + chamber, heat and the selected fire mode.
     [[nodiscard]] nlohmann::json saveState() const;
@@ -163,7 +168,8 @@ private:
     };
 
     ShotEvent shootRound(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
-        PlayerGunContext const& context, std::optional<float> burstInaccuracy);
+        PlayerGunContext const& context, std::optional<float> burstInaccuracy,
+        CommitInventoryShot const& commitInventory);
     [[nodiscard]] std::optional<int> attachmentRpm() const;
     [[nodiscard]] int magazineCapacity() const;
     void applyRecoil(float& pitch, float& yaw, std::optional<FireMode> mode);

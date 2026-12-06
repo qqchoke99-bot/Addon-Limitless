@@ -448,4 +448,33 @@ TEST_CASE("reload without an authoritative feed callback never invents ammunitio
     CHECK_FALSE(runtime.ammo().barrel);
 }
 
+TEST_CASE("inventory runtime requires reserve authority and never fires from a fake magazine") {
+    Fixture fixture;
+    auto runtime = fixture.make("minigun");
+    REQUIRE(runtime.restoreState({{"magazine", 500}, {"chambered", true}}));
+    auto shot = runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(0));
+    CHECK_FALSE(shot.fired);
+    CHECK(shot.check == ShotCheck::NoAmmo);
+    CHECK(runtime.ammo().magazine == 500);
+    int reserve = 2;
+    auto commit = [&](tacz::gun::InventoryShotRequest const& request) {
+        auto plan = tacz::gun::planInventoryShot(request, reserve);
+        if (plan) reserve -= plan->reserveConsumed;
+        return plan;
+    };
+    shot = runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(0), commit);
+    REQUIRE(shot.fired);
+    CHECK(reserve == 1);
+    CHECK(runtime.ammo().magazine == 500);
+    shot = runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(0), commit);
+    CHECK_FALSE(shot.fired);
+    CHECK(reserve == 1); // cooldown does not consume
+    shot = runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(1000), commit);
+    REQUIRE(shot.fired);
+    CHECK(reserve == 0);
+    shot = runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(2000), commit);
+    CHECK_FALSE(shot.fired);
+    CHECK(shot.check == ShotCheck::NoAmmo);
+}
+
 #endif // TACZ_GUNPACK_DIR

@@ -32,6 +32,7 @@ struct FakePort final : EnginePort {
     int                                    reserve = 10000;
     bool                                   rejectReload = false;
     bool                                   mutateOnReject = false;
+    bool                                   rejectInventory = false;
     int                                    stores = 0;
     glm::dvec3                            eye { 0, 1.6, 0 };
     glm::dvec3                            look { 0, 0, 1 };
@@ -65,6 +66,19 @@ struct FakePort final : EnginePort {
         nbt["magazine"] = plan->after.magazine;
         nbt["chambered"] = plan->after.barrel;
         return plan->after;
+    }
+
+    std::optional<gun::InventoryShotPlan> commitInventoryShot(gun::InventoryShotRequest const& request) override {
+        if (rejectInventory) { nbt["owner"] = "external change"; return std::nullopt; }
+        if (!held || request.identity.id != *held) return std::nullopt;
+        auto plan = gun::planInventoryShot(request, reserve);
+        if (plan && plan->check == gun::ShotCheck::Ok) {
+            reserve -= plan->reserveConsumed;
+            nbt["magazine"] = plan->after.magazine;
+            nbt["chambered"] = plan->after.barrel;
+            nbt["transaction_metadata"] = "preserved";
+        }
+        return plan;
     }
 
     glm::dvec3 eyePosition() override { return eye; }
@@ -484,6 +498,72 @@ TEST_CASE("a rejected reload transaction leaves gun and reserve untouched") {
     CHECK(fixture.port.nbt["magazine"] == 0);
     CHECK(fixture.port.nbt["chambered"] == false);
     CHECK(fixture.port.nbt["owner"] == "external change");
+}
+
+TEST_CASE("inventory-fed session consumes real fake reserve once per shot") {
+    Fixture fixture;
+    fixture.port.held = tacz::pack::ResourceId{"tacz", "minigun"};
+    fixture.port.nbt = {{"magazine", 500}, {"chambered", true}, {"owner", "test"}};
+    fixture.port.reserve = 1;
+    GunSession session(fixture.port, fixture.registry);
+    auto shot = session.tick(0, fixture.trigger());
+    REQUIRE(shot.fired);
+    CHECK(fixture.port.reserve == 0);
+    CHECK(fixture.port.nbt["magazine"] == 500);
+    CHECK(fixture.port.nbt["transaction_metadata"] == "preserved");
+    shot = session.tick(1000, fixture.trigger());
+    CHECK_FALSE(shot.fired);
+    CHECK(fixture.port.reserve == 0);
+}
+
+TEST_CASE("rejected inventory transaction cannot fire or overwrite a replaced stack") {
+    Fixture fixture;
+    fixture.port.held = tacz::pack::ResourceId{"tacz", "minigun"};
+    fixture.port.nbt = {{"magazine", 500}, {"chambered", true}, {"owner", "old"}};
+    fixture.port.rejectInventory = true;
+    GunSession session(fixture.port, fixture.registry);
+    auto shot = session.tick(0, fixture.trigger());
+    CHECK_FALSE(shot.fired);
+    CHECK(shot.projectilesSpawned == 0);
+    CHECK(fixture.port.stores == 0);
+    CHECK(fixture.port.nbt["owner"] == "external change");
+    CHECK(shot.note == "inventory shot transaction unavailable or rejected");
+}
+
+TEST_CASE("inventory-fed burst consumes each round and stops when reserve runs out") {
+    Fixture fixture;
+    fixture.port.held = tacz::pack::ResourceId{"tacz", "minigun"};
+    fixture.port.nbt = {{"magazine", 500}, {"chambered", true},
+                        {"fire_mode", static_cast<int>(tacz::pack::FireMode::Burst)}};
+    fixture.port.reserve = 3;
+    GunSession session(fixture.port, fixture.registry);
+    REQUIRE(session.tick(0, fixture.trigger()).fired);
+    auto result = session.tick(1000, fixture.idle());
+    CHECK(result.fired);
+    CHECK(result.projectilesSpawned == 2);
+    CHECK(fixture.port.reserve == 0);
+    CHECK(fixture.port.nbt["magazine"] == 500);
+    CHECK(fixture.port.sounds == 3);
+    CHECK_FALSE(session.tick(2000, fixture.idle()).fired);
+}
+
+TEST_CASE("stale inventory burst follow-up does not overwrite replacement") {
+    Fixture fixture;
+    fixture.port.held = tacz::pack::ResourceId{"tacz", "minigun"};
+    fixture.port.nbt = {{"magazine", 500}, {"chambered", true}, {"owner", "old"},
+                        {"fire_mode", static_cast<int>(tacz::pack::FireMode::Burst)}};
+    fixture.port.reserve = 4;
+    GunSession session(fixture.port, fixture.registry);
+    REQUIRE(session.tick(0, fixture.trigger()).fired);
+    auto stores = fixture.port.stores;
+    fixture.port.rejectInventory = true;
+    auto result = session.tick(1000, fixture.idle());
+    CHECK_FALSE(result.fired);
+    CHECK(result.projectilesSpawned == 0);
+    CHECK(fixture.port.reserve == 3);
+    CHECK(fixture.port.stores == stores);
+    CHECK(fixture.port.nbt["owner"] == "external change");
+    CHECK(result.note == "inventory shot transaction unavailable or rejected");
 }
 
 #endif // TACZ_GUNPACK_DIR

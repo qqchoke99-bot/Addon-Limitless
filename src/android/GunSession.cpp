@@ -186,11 +186,22 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
         if (event.overheated) port_.showMessage("Overheated");
     };
 
+    bool inventoryRejected = false;
+    bool inventoryCommitted = false;
+    auto commitInventory = [&](gun::InventoryShotRequest const& request) {
+        auto result = port_.commitInventoryShot(request);
+        if (!result || result->after.magazine < 0 || result->reserveConsumed < 0 ||
+            (result->check != gun::ShotCheck::Ok && result->check != gun::ShotCheck::NoAmmo &&
+             result->check != gun::ShotCheck::NeedBolt)) inventoryRejected = true;
+        if (result && result->check == gun::ShotCheck::Ok) inventoryCommitted = true;
+        return result;
+    };
+
     // A late tick may need several rounds, but a corrupt pack cannot schedule an
     // unbounded loop. Strict > matches CycleTasks' period comparison.
     while (burstRemaining_ > 0 && nowMs > nextBurstMs_) {
         auto event = runtime.tryBurstFollowUp(port_.eyePosition(), port_.lookDirection(),
-                                               context, burstInaccuracy_);
+                                               context, burstInaccuracy_, commitInventory);
         if (!event.fired) { burstRemaining_ = 0; break; }
         emit(event);
         --burstRemaining_;
@@ -201,9 +212,9 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
         nextBurstMs_ += burstPeriodMs_;
     }
 
-    if (!burstRemaining_ && triggerActive &&
+    if (!inventoryRejected && !burstRemaining_ && triggerActive &&
         (gun::firesContinuously(runtime.data(), runtime.fireMode()) || !lastShotSucceeded_)) {
-        auto event = runtime.tryShoot(port_.eyePosition(), port_.lookDirection(), context);
+        auto event = runtime.tryShoot(port_.eyePosition(), port_.lookDirection(), context, commitInventory);
         if (event.fired) {
             lastShotSucceeded_ = true;
             emit(event);
@@ -220,6 +231,17 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
         }
     }
 
+    if (inventoryRejected) {
+        runtime_.reset(); boundGun_.reset(); boundSlot_.reset(); lastStoredState_.reset();
+        burstRemaining_ = 0; lastShotSucceeded_ = false;
+        report.note = "inventory shot transaction unavailable or rejected";
+        stepProjectiles(report);
+        return report;
+    }
+    if (inventoryCommitted) {
+        nbt = port_.heldGunNbt();
+        if (!nbt.is_object()) nbt = nlohmann::json::object();
+    }
     stepProjectiles(report);
 
     // Merge the session's state rather than replacing unrelated item metadata.

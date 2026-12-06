@@ -29,7 +29,12 @@ struct ReloadFeedPlan {
 // to the authoritative adapter, not this calculation.
 inline std::optional<ReloadFeedPlan> planReloadFeed(ReloadFeedRequest const& request, int reserve) {
     if (request.capacity < 0 || request.before.magazine < 0 ||
-        request.before.magazine > request.capacity || reserve < 0) return std::nullopt;
+        request.before.magazine > request.capacity || reserve < 0 ||
+        (request.feed != pack::FeedType::Magazine && request.feed != pack::FeedType::Fuel) ||
+        (request.bolt != Bolt::OpenBolt && request.bolt != Bolt::ClosedBolt &&
+         request.bolt != Bolt::ManualAction) ||
+        request.empty != (request.before.magazine == 0 &&
+                          !(request.before.barrel && request.bolt != Bolt::OpenBolt))) return std::nullopt;
     auto plan = ReloadFeedPlan{request.before, 0};
     int const needed = request.capacity - request.before.magazine;
     int filled = 0;
