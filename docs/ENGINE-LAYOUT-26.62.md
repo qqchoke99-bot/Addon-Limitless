@@ -178,3 +178,34 @@ C++ check locates address point `0x139f74e0`, typeinfo `0x139f8500`, and slot 78
 `0x1020287c`. It validates every slot through 78 as executable and rejects
 ambiguous matches. This does not obtain a live player, call the accessor, or prove
 the return type and lifetime. On-device validation is still required.
+
+
+### Candidate compound-tag read paths (offline only)
+
+The independently scanned `ItemStackBase::_loadItem` candidate at `0x10778784`
+passes its second argument to routines while supplying `Damage`, `Name`, and `id`
+key strings. In that call site, `0x107787d0 -> 0x11ba2484` returns the short-valued
+`Damage`; `0x107787f0 -> 0x11ba1ff4` appears to test presence for `Name`, followed
+by `0x10778808 -> 0x11ba2874` fetching a string. `0x1077882c -> 0x11ba20b8`
+appears to fetch a tag for `id` and the caller checks its type. These are inferences
+from the target binary, not recovered debug symbols.
+
+Nearby similarly shaped functions `0x11ba2388`, `0x11ba2484`, `0x11ba2580`, and
+`0x11ba2778` respectively compare tag discriminants 1, 2, 3, and 5, then load byte,
+short, int, and float values. They return zero for missing/wrong type, so values alone
+cannot distinguish an absent field from a present zero. The presence and tag lookup
+paths must be understood and type checked before they can be used safely. Returned
+string/Tag ownership and lifetimes, exact `std::string_view` calling convention,
+selected stack's user-data location, mutation methods, and authority remain unverified.
+None of these functions is enabled in the Android bridge.
+
+Reproduce the image-specific unique code-window and call-site checks (game library
+not included):
+
+```sh
+python3 scripts/re/inspect_nbt_candidates.py /path/to/libminecraftpe.so
+python3 -m unittest discover -s scripts/re/tests
+```
+
+The script first requires the documented exact target SHA-256; its unique 80-byte
+windows are diagnostics, not portable signatures or permission to call these functions.
