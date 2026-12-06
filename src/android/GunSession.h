@@ -90,9 +90,9 @@ private:
     std::vector<gun::BallisticProjectile> projectiles_;
     std::uint64_t                     shotCounter_ = 0;
     bool                              aiming_      = false;
-    // The magazine value written to the item last tick, so reading it back is not
-    // mistaken for the game changing the gun.
-    std::optional<int>                lastStoredMagazine_;
+    // Values last persisted, used to detect external edits without discarding other NBT.
+    std::optional<nlohmann::json>      lastStoredState_;
+    bool                              lastShotSucceeded_ = false;
 };
 
 } // namespace tacz::android

@@ -38,6 +38,7 @@ struct FakePort final : EnginePort {
     int damaged = 0;
     int holes   = 0;
     int sounds  = 0;
+    std::string lastSound;
     float lastPitch = 0;
     float lastYaw   = 0;
     std::vector<std::string> messages;
@@ -68,7 +69,7 @@ struct FakePort final : EnginePort {
         hits.push_back(hit);
     }
     void spawnHole(gun::BlockHit const&) override { ++holes; }
-    void playSound(std::string const&, glm::dvec3) override { ++sounds; }
+    void playSound(std::string const& id, glm::dvec3) override { ++sounds; lastSound = id; }
     void applyRecoil(float pitch, float yaw) override { lastPitch = pitch; lastYaw = yaw; }
     void showMessage(std::string const& text) override { messages.push_back(text); }
 };
@@ -147,6 +148,7 @@ TEST_CASE("Firing spawns a projectile and the camera takes the recoil") {
     REQUIRE(report.fired);
     CHECK(report.projectilesSpawned == 1);
     CHECK(fixture.port.sounds == 1);
+    CHECK(fixture.port.lastSound == "tacz:ak47/ak47_shoot");
     CHECK(session.liveProjectiles() == 1);
     bool recoiled = fixture.port.lastPitch != 0;
     if (!recoiled) recoiled = fixture.port.lastYaw != 0;
@@ -212,8 +214,13 @@ TEST_CASE("An empty magazine reloads and refills") {
         if (ammo.magazine <= 0 && (bolt == tacz::pack::Bolt::OpenBolt || !ammo.barrel)) break;
     }
     CHECK(session.runtime()->ammo().magazine == 0);
-    // The auto-reload starts on the empty trigger.
-    auto report = session.tick(now, fixture.trigger());
+    // Auto-reload only runs when enabled and the trigger has been released.
+    auto holding = fixture.trigger();
+    holding.autoReload = true;
+    CHECK_FALSE(session.tick(now, holding).startedReload);
+    auto released = fixture.idle();
+    released.autoReload = true;
+    auto report = session.tick(now + 50, released);
     CHECK(report.startedReload);
     now += 10'000;
     auto after = session.tick(now, fixture.idle());
@@ -255,6 +262,54 @@ TEST_CASE("The status line reports ammo, heat and reloading") {
     CHECK(line.find("ak47") != std::string::npos);
     CHECK(line.find("mag ") != std::string::npos);
     CHECK(line.find("bullets 1") != std::string::npos);
+}
+
+TEST_CASE("semi-auto fires once per successful press, including a quick tap") {
+    Fixture fixture;
+    fixture.port.nbt["fire_mode"] = static_cast<int>(tacz::pack::FireMode::Semi);
+    GunSession session(fixture.port, fixture.registry);
+    session.tick(0, fixture.idle());
+    REQUIRE(session.tick(50, fixture.trigger()).fired);
+    CHECK_FALSE(session.tick(2000, fixture.trigger()).fired);
+    auto tap = fixture.idle();
+    tap.triggerPressed = true;
+    tap.triggerReleased = true;
+    CHECK(session.tick(4000, tap).fired);
+    CHECK_FALSE(session.tick(4050, fixture.idle()).fired);
+}
+
+TEST_CASE("session preserves unrelated item metadata and applies external chamber changes") {
+    Fixture fixture;
+    fixture.port.nbt["custom"] = {{"owner", "alice"}, {"attachment", "scope"}};
+    GunSession session(fixture.port, fixture.registry);
+    session.tick(0, fixture.idle());
+    CHECK(fixture.port.nbt.at("custom").at("attachment") == "scope");
+    fixture.port.nbt["chambered"] = false; // magazine is deliberately unchanged
+    session.tick(50, fixture.idle());
+    CHECK_FALSE(session.runtime()->ammo().barrel);
+    CHECK(fixture.port.nbt.at("custom").at("owner") == "alice");
+}
+
+TEST_CASE("switching from a gun to an unknown item clears the previous runtime") {
+    Fixture fixture;
+    GunSession session(fixture.port, fixture.registry);
+    session.tick(0, fixture.idle());
+    REQUIRE(session.runtime());
+    fixture.port.held = tacz::pack::ResourceId{"minecraft", "dirt"};
+    auto report = session.tick(50, fixture.trigger());
+    CHECK(session.runtime() == nullptr);
+    CHECK_FALSE(report.fired);
+}
+
+TEST_CASE("empty gun does not auto-reload when the setting is disabled") {
+    Fixture fixture;
+    fixture.port.nbt = {{"magazine", 0}, {"chambered", false}};
+    GunSession session(fixture.port, fixture.registry);
+    auto result = session.tick(0, fixture.idle());
+    REQUIRE(session.runtime());
+    CHECK_FALSE(result.startedReload);
+    CHECK_FALSE(session.tick(1000, fixture.trigger()).startedReload);
+    CHECK_FALSE(session.tick(2000, fixture.idle()).startedReload);
 }
 
 #endif // TACZ_GUNPACK_DIR

@@ -25,6 +25,10 @@ GunSession::GunSession(EnginePort& port, tacz::pack::GunPackRegistry const& pack
 
 bool GunSession::bindHeldGun(tacz::pack::ResourceId const& id, nlohmann::json const& nbt,
     TickReport& report) {
+    runtime_.reset();
+    boundGun_.reset();
+    lastStoredState_.reset();
+    lastShotSucceeded_ = false;
     auto const* entry = packs_.gun(id);
     if (entry == nullptr) {
         report.note = "held item is not a loaded gun: " + id.toString();
@@ -48,6 +52,8 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
             // Switching away from the gun commits its state and clears the session.
             runtime_.reset();
             boundGun_.reset();
+            lastStoredState_.reset();
+            lastShotSucceeded_ = false;
             report.note = "put the gun away";
         }
         stepProjectiles(report);
@@ -63,19 +69,28 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
 
     auto& runtime = *runtime_;
 
-    // The engine is authoritative about the magazine, but the value we wrote last tick
-    // is our own echo. Only a *different* value that we did not produce ourselves means
-    // the game changed the gun (a reload, a pickup, the creative menu), so remember what
-    // we stored and ignore that one value on the way back in.
+    // Re-read known state fields when any changed externally, even when magazine is
+    // unchanged. Unrelated NBT (attachments, ownership, etc.) is preserved below.
     auto nbt = port_.heldGunNbt();
-    if (nbt.is_object() && nbt.contains("magazine") && nbt.at("magazine").is_number_integer()) {
-        auto const external = nbt.at("magazine").get<int>();
-        bool const echoed = lastStoredMagazine_ && *lastStoredMagazine_ == external;
-        if (!echoed && external != runtime.ammo().magazine) {
-            runtime.restoreState(nbt);
+    if (!nbt.is_object()) nbt = nlohmann::json::object();
+    static constexpr char const* kStateKeys[] = {
+        "magazine", "chambered", "heat", "heat_locked", "fire_mode", "extended_mag_level"
+    };
+    bool externalChange = !lastStoredState_.has_value();
+    if (lastStoredState_) {
+        for (auto const* key : kStateKeys) {
+            auto const it = nbt.find(key);
+            if (it != nbt.end() && (!lastStoredState_->contains(key) ||
+                                    *it != lastStoredState_->at(key))) {
+                externalChange = true;
+                break;
+            }
         }
     }
-    lastStoredMagazine_.reset();
+    if (externalChange) runtime.restoreState(nbt);
+    lastStoredState_.reset();
+    bool const triggerActive = input.triggerHeld || input.triggerPressed;
+    if (!input.triggerHeld || input.triggerReleased) lastShotSucceeded_ = false;
 
     // --- reload -------------------------------------------------------------------
     if (input.reload) {
@@ -94,8 +109,19 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
                                                           : "fire mode: burst";
     }
 
+    // Auto reload is opt-in and starts on release when the gun is actually empty.
+    // Inventory/reserve handling still needs a real engine bridge.
+    auto const bolt = runtime.data().bolt.value_or(tacz::pack::Bolt::OpenBolt);
+    if (input.autoReload && !triggerActive &&
+        gun::availableRounds(bolt, runtime.ammo()) < 1 && !report.startedReload) {
+        report.startedReload = runtime.startReload(nowMs);
+    }
+
     // --- trigger ------------------------------------------------------------------
-    if (input.triggerHeld) {
+    // Continuous modes can fire again after their cooldown; semi/non-continuous burst
+    // require a release after a successful pull. Burst follow-up rounds are not yet wired.
+    if (triggerActive && (gun::firesContinuously(runtime.data(), runtime.fireMode()) ||
+                              !lastShotSucceeded_)) {
         gun::PlayerGunContext context;
         context.aiming       = input.aiming;
         context.sneaking     = input.sneaking;
@@ -109,6 +135,7 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
         auto event = runtime.tryShoot(port_.eyePosition(), port_.lookDirection(), context);
         report.fired = event.fired;
         if (event.fired) {
+            lastShotSucceeded_ = true;
             auto const owner = port_.localPlayerId();
             auto const interval = runtime.data().bullet.tracerCountInterval;
             bool tracer = gun::tracer::next(shotCounter_, interval);
@@ -119,28 +146,28 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
                 projectiles_.push_back(std::move(projectile));
                 ++report.projectilesSpawned;
             }
-            if (!event.soundId.empty()) {
-                port_.playSound(event.soundId, port_.eyePosition());
+            auto const* entry = packs_.gun(*boundGun_);
+            auto const* display = entry && entry->index.display
+                ? packs_.gunDisplay(*entry->index.display) : nullptr;
+            if (display) {
+                auto const sound = display->sounds.find("shoot");
+                if (sound != display->sounds.end())
+                    port_.playSound(sound->second.toString(), port_.eyePosition());
             }
             port_.applyRecoil(event.recoilPitch, event.recoilYaw);
             if (event.overheated) port_.showMessage("Overheated");
         } else if (event.check != gun::ShotCheck::Ok && !gun::isReloading(runtime.reload().type)) {
-            // Truly empty (magazine *and* chamber): pulling the trigger starts the reload by
-            // itself, as TaCZ's client does. A closed-bolt gun keeps firing one chambered
-            // round after the magazine reads 0, so the check is the ammo state, not the count.
-            report.startedReload = runtime.startReload(nowMs) || report.startedReload;
             report.note = std::string("trigger: ") + describe(event.check);
         }
     }
 
     stepProjectiles(report);
 
-    // Persist what the game needs to keep: rounds, heat, fire mode.
+    // Merge the session's state rather than replacing unrelated item metadata.
     auto stored = runtime.saveState();
-    if (stored.contains("magazine") && stored.at("magazine").is_number_integer()) {
-        lastStoredMagazine_ = stored.at("magazine").get<int>();
-    }
-    port_.storeHeldGunNbt(stored);
+    for (auto it = stored.begin(); it != stored.end(); ++it) nbt[it.key()] = it.value();
+    lastStoredState_ = stored;
+    port_.storeHeldGunNbt(nbt);
     return report;
 }
 

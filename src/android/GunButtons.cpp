@@ -11,6 +11,7 @@
 #include <pl/ModMenu.hpp>
 
 #include "android/SessionInput.h"
+#include "config/RuntimeConfig.h"
 
 namespace tacz::android {
 namespace {
@@ -27,8 +28,6 @@ void applyFire(pl::modmenu::ButtonEvent event) {
     auto& input = liveInput();
     switch (event) {
     case pl::modmenu::ButtonEvent::Down:
-    case pl::modmenu::ButtonEvent::Click:
-    case pl::modmenu::ButtonEvent::StateChanged:
         input.setTrigger(true);
         break;
     case pl::modmenu::ButtonEvent::Up:
@@ -40,11 +39,11 @@ void applyFire(pl::modmenu::ButtonEvent event) {
 }
 
 void applyAim(pl::modmenu::ButtonEvent event) {
-    if (event != pl::modmenu::ButtonEvent::Down && event != pl::modmenu::ButtonEvent::Click) {
+    if (event != pl::modmenu::ButtonEvent::Down && event != pl::modmenu::ButtonEvent::Up)
         return;
-    }
-    auto& input = liveInput();
-    input.setAim(!input.aimHeld);
+    constexpr unsigned kHudAim = 1;
+    liveInput().setAimSource(kHudAim, event == pl::modmenu::ButtonEvent::Down,
+                             config::clientConfig().holdToAim);
 }
 
 void applyReload(pl::modmenu::ButtonEvent event) {
@@ -73,7 +72,7 @@ void registerGunButtons(pl::log::Logger& logger) {
     };
     static const Spec kSpecs[] = {
         { "tacz_fire",   "Fire",      "FIRE", pl::modmenu::ButtonBehavior::Hold,  applyFire       },
-        { "tacz_aim",    "Aim",       "AIM",  pl::modmenu::ButtonBehavior::Click, applyAim        },
+        { "tacz_aim",    "Aim",       "AIM",  pl::modmenu::ButtonBehavior::Hold,  applyAim        },
         { "tacz_reload", "Reload",    "R",    pl::modmenu::ButtonBehavior::Click, applyReload     },
         { "tacz_mode",   "Fire mode", "MODE", pl::modmenu::ButtonBehavior::Click, applyFireSelect },
     };

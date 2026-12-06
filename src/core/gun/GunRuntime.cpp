@@ -63,11 +63,6 @@ float recoilAt(std::vector<pack::RecoilKeyFrame> const& frames, float progress, 
     return sampleRange(frames.back(), rng);
 }
 
-std::string fireSoundFor(pack::GunData const& data) {
-    // The pack's gun sound is referenced through the gun's index data at load time; the
-    // bridge resolves the audio asset. Here we only need a stable identifier.
-    return data.script ? data.script->toString() : std::string{};
-}
 
 } // namespace
 
@@ -252,7 +247,6 @@ ShotEvent GunRuntime::tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& 
     // Ammo is committed; the shot happens.
     event.fired          = true;
     event.magazineAfter  = held.ammo.magazine;
-    event.soundId        = fireSoundFor(data);
 
     // Heat accrues per trigger pull and raises inaccuracy / lowers rpm.
     if (data.heat) {

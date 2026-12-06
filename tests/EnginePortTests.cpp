@@ -122,9 +122,9 @@ TEST_CASE("the trigger state consumes each edge exactly once") {
     CHECK_FALSE(trigger.takeFireSelect());
 
     trigger.setTrigger(true);
-    CHECK(trigger.triggerHeld);
+    CHECK(trigger.triggerHeld());
     trigger.setTrigger(false);
-    CHECK_FALSE(trigger.triggerHeld);
+    CHECK_FALSE(trigger.triggerHeld());
 }
 
 TEST_CASE("the live input is one shared object") {
@@ -132,9 +132,9 @@ TEST_CASE("the live input is one shared object") {
     // a copy, one source would silently stop working.
     auto& first = liveInput();
     first.setTrigger(true);
-    CHECK(liveInput().triggerHeld);
+    CHECK(liveInput().triggerHeld());
     first.setTrigger(false);
-    CHECK_FALSE(liveInput().triggerHeld);
+    CHECK_FALSE(liveInput().triggerHeld());
     CHECK(&first == &liveInput());
 }
 
@@ -148,4 +148,76 @@ TEST_CASE("accessors require an executable mapping, not merely a base-relative i
     env.image.hasExecutableMapping = false;
     (void)resolveEngineCalls(env.image, table);
     CHECK(table.resolvedCount() == 0);
+}
+
+TEST_CASE("input snapshots retain a release followed by a quick repress") {
+    TriggerState input;
+    input.setTrigger(true);
+    CHECK(input.consume().triggerHeld);
+    input.setTrigger(false);
+    input.setTrigger(true);
+    input.pressReload();
+    auto snapshot = input.consume();
+    CHECK(snapshot.triggerHeld);
+    CHECK(snapshot.triggerReleased);
+    CHECK(snapshot.reload);
+    auto next = input.consume();
+    CHECK(next.triggerHeld);
+    CHECK_FALSE(next.triggerReleased);
+    CHECK_FALSE(next.reload);
+}
+
+TEST_CASE("a complete fire tap is retained for one tick") {
+    TriggerState input;
+    input.setTrigger(true);
+    input.setTrigger(false);
+    auto tap = input.consume();
+    CHECK_FALSE(tap.triggerHeld);
+    CHECK(tap.triggerPressed);
+    CHECK(tap.triggerReleased);
+    auto next = input.consume();
+    CHECK_FALSE(next.triggerPressed);
+    CHECK_FALSE(next.triggerReleased);
+    input.setTrigger(true);
+    input.pressReload();
+    input.reset();
+    CHECK_FALSE(input.consume().triggerHeld);
+    CHECK_FALSE(input.takeReload());
+}
+
+TEST_CASE("aim sources respect hold and toggle modes without stuck holds") {
+    TriggerState input;
+    input.setAimSource(1, true, true);
+    CHECK(input.consume().aiming);
+    input.setAimSource(2, true, true);
+    input.setAimSource(1, false, false); // config may change during a hold
+    CHECK(input.consume().aiming);
+    input.setAimSource(2, false, false);
+    CHECK_FALSE(input.consume().aiming);
+
+    input.setAimSource(1, true, false);
+    input.setAimSource(1, true, false); // duplicate down does not toggle twice
+    CHECK(input.consume().aiming);
+    input.setAimSource(1, false, false);
+    CHECK(input.consume().aiming);
+    input.setAimSource(1, true, false);
+    CHECK_FALSE(input.consume().aiming);
+}
+
+TEST_CASE("keyboard controls use Android key codes and ignore repeated downs") {
+    TriggerState input;
+    CHECK(handleGunKey(input, 35, true, true)); // Android G
+    CHECK(input.consume().fireSelect);
+    CHECK(handleGunKey(input, 35, true, true));
+    CHECK_FALSE(input.consume().fireSelect);
+    CHECK(handleGunKey(input, 35, false, true));
+    CHECK(handleGunKey(input, 35, true, true));
+    CHECK(input.consume().fireSelect);
+    CHECK_FALSE(handleGunKey(input, 34, true, true)); // Android F, not G
+    CHECK(handleGunKey(input, 46, true, true));
+    CHECK(input.consume().reload);
+    CHECK(handleGunKey(input, 30, true, true));
+    CHECK(input.consume().aiming);
+    CHECK(handleGunKey(input, 30, false, false));
+    CHECK_FALSE(input.consume().aiming);
 }

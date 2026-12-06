@@ -67,8 +67,8 @@ struct ProjectileSpec {
     int        pelletIndex = 0;   // 0..bulletAmount-1
 };
 
-// Everything one trigger pull produced. The bridge spawns `projectiles`, plays
-// `sound`, and applies `recoilPitch/recoilYaw` to the camera.
+// Everything one trigger pull produced. The bridge selects the sound from the gun's
+// display, handles projectiles, and applies recoil to the camera.
 struct ShotEvent {
     bool                          fired = false;
     ShotCheck                     check = ShotCheck::Ok;  // NoAmmo / NeedBolt explain `fired == false`
@@ -79,7 +79,6 @@ struct ShotEvent {
     float                         inaccuracy   = 0;
     int64_t                       cooldownMs   = 0;  // until the next pull is allowed
     bool                          overheated   = false;
-    std::string                   soundId;           // pack sound, resolved by the bridge
     int                           magazineAfter = 0;
 };
 

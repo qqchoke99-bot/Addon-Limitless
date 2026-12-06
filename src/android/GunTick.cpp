@@ -13,6 +13,7 @@
 #include "android/GunButtons.h"
 #include "android/GunSession.h"
 #include "android/SessionInput.h"
+#include "config/RuntimeConfig.h"
 
 namespace tacz::android {
 namespace {
@@ -46,22 +47,8 @@ std::int64_t nowMs() {
 // on-screen buttons registered in GunButtons.cpp instead.
 void registerKeyInputs() {
     pl::input::registerKeyCallback([](pl::input::KeyEvent const& event) {
-        if (!event.isKeyDown) return false;
-        auto& input = liveInput();
-        switch (event.keyCode) {
-        case 46: // KEYCODE_R
-            input.pressReload();
-            break;
-        case 30: // KEYCODE_B — aim toggle
-            input.setAim(!input.aimHeld);
-            break;
-        case 34: // KEYCODE_G — fire mode
-            input.pressFireSelect();
-            break;
-        default:
-            return false;
-        }
-        return true;
+        return handleGunKey(liveInput(), event.keyCode, event.isKeyDown,
+                            config::clientConfig().holdToAim);
     });
 }
 
@@ -118,12 +105,8 @@ void onClientTick(void* clientInstance) {
     ++state.ticks;
     state.port->setClientInstance(clientInstance);
 
-    auto& trigger = liveInput();
-    SessionInput input;
-    input.triggerHeld = trigger.triggerHeld;
-    input.aiming      = trigger.aimHeld;
-    input.reload      = trigger.takeReload();
-    input.fireSelect  = trigger.takeFireSelect();
+    auto input = liveInput().consume();
+    input.autoReload = config::clientConfig().autoReload;
 
     auto const result = state.session->tick(nowMs(), input);
 

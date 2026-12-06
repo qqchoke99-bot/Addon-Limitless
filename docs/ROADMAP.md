@@ -16,6 +16,12 @@ the ClientInstance vtable probe is diagnostic only. Earlier device observations 
 results below refer to older builds, not the current commit. The latest correction to
 ELF relocation analysis is documented in `ENGINE-LAYOUT-26.62.md`.
 
+The host-side session now preserves unrelated item metadata, latches semi-auto pulls,
+selects the display's shoot sound, and consumes thread-safe input snapshots. The
+`hold_to_aim` and `auto_reload` settings are wired to input/session policy. Burst
+follow-up rounds, ammunition inventory authority, real held-item detection and actual
+sound/projectile output are still missing, so these changes do not establish parity.
+
 Do not push or run CI without explicit approval; CI is deferred until all milestones are
 done. Keep the Java camera bone out of converted geometry; do not add player render
 controller changes, scripted behavior fallbacks, or global touch firing callbacks.

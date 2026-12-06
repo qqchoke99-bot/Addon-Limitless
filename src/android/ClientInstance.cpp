@@ -13,6 +13,7 @@
 #include "android/SignatureScanner.h"
 #include "android/VtableTable.h"
 #include "android/ClientVtableProbe.h"
+#include "android/SessionInput.h"
 
 namespace tacz::android {
 namespace {
@@ -133,6 +134,7 @@ void attachGunSession(pl::log::Logger& logger, tacz::pack::GunPackRegistry const
 
 void detachGunSession() noexcept {
     sSessionAttached.store(false, std::memory_order_release);
+    liveInput().reset();
 }
 
 } // namespace tacz::android
