@@ -1,0 +1,87 @@
+#include <doctest/doctest.h>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+#include "android/ClientVtableProbe.h"
+using namespace tacz::android;
+
+namespace {
+struct Fixture {
+    // All regions use real storage so no fabricated address is dereferenced.
+    std::array<std::uintptr_t, 34> table{};
+    std::array<std::uintptr_t, 34> second{};
+    std::array<std::uintptr_t, 2> typeinfo{};
+    char name[32] = "14ClientInstance";
+    std::array<unsigned char, 256> code{};
+    std::vector<MemoryView::Range> ranges;
+    std::uintptr_t update() const { return reinterpret_cast<std::uintptr_t>(code.data()) + 40; }
+    explicit Fixture(bool two = false) {
+        auto codeBase = reinterpret_cast<std::uintptr_t>(code.data());
+        typeinfo[1] = reinterpret_cast<std::uintptr_t>(name);
+        auto init = [&](auto& words) {
+            words[0] = 0;
+            words[1] = reinterpret_cast<std::uintptr_t>(typeinfo.data());
+            for (std::size_t i = 0; i < 32; ++i) words[2 + i] = codeBase + i;
+            words[2 + kClientUpdateSlot] = update();
+        };
+        init(table);
+        auto add = [&](void const* p, std::size_t size, bool executable = false) {
+            auto start = reinterpret_cast<std::uintptr_t>(p);
+            ranges.push_back({start, start + size, executable});
+        };
+        add(table.data(), sizeof(table));
+        if (two) { init(second); add(second.data(), sizeof(second)); }
+        add(typeinfo.data(), sizeof(typeinfo));
+        add(name, sizeof(name));
+        add(code.data(), sizeof(code), true);
+    }
+    MemoryView view() const { return {ranges.data(), ranges.size()}; }
+};
+}
+
+TEST_CASE("client primary vtable probe anchors update and candidate slots") {
+    Fixture f;
+    auto const found = probeClientVtables(f.view(), f.update());
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].addressPoint == reinterpret_cast<std::uintptr_t>(&f.table[2]));
+    CHECK(found[0].typeinfo == reinterpret_cast<std::uintptr_t>(f.typeinfo.data()));
+    CHECK(found[0].update == f.update());
+    CHECK(found[0].slot30 == f.table[32]);
+    CHECK(found[0].slot31 == f.table[33]);
+}
+TEST_CASE("client probe rejects wrong primary header and typeinfo") {
+    Fixture f;
+    f.table[0] = 1;
+    CHECK(probeClientVtables(f.view(), f.update()).empty());
+    f.table[0] = 0;
+    f.name[0] = 'X';
+    CHECK(probeClientVtables(f.view(), f.update()).empty());
+    f.name[0] = '1';
+    f.typeinfo[1] = 0x1234;
+    CHECK(probeClientVtables(f.view(), f.update()).empty());
+}
+TEST_CASE("client probe refuses unmapped update and non-executable candidate") {
+    Fixture f;
+    CHECK(probeClientVtables(f.view(), 0x1234).empty());
+    f.table[33] = reinterpret_cast<std::uintptr_t>(f.name);
+    CHECK(probeClientVtables(f.view(), f.update()).empty());
+}
+TEST_CASE("client probe refuses truncated vtable and name") {
+    Fixture f;
+    f.ranges[0].end -= sizeof(std::uintptr_t);
+    CHECK(probeClientVtables(f.view(), f.update()).empty());
+    f.ranges[0].end += sizeof(std::uintptr_t);
+    f.ranges[2].end = f.ranges[2].start + 5;
+    CHECK(probeClientVtables(f.view(), f.update()).empty());
+}
+TEST_CASE("client probe exposes multiple candidates instead of picking one") {
+    Fixture f(true);
+    CHECK(probeClientVtables(f.view(), f.update()).size() == 2);
+}
+TEST_CASE("client probe de-duplicates overlapping mappings") {
+    Fixture f;
+    f.ranges.push_back(f.ranges[0]);
+    CHECK(probeClientVtables(f.view(), f.update()).size() == 1);
+}

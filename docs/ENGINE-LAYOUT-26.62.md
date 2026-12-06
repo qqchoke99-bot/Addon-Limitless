@@ -53,3 +53,42 @@ python3 scripts/re/findvtable.py libminecraftpe.so 11LocalPlayer
 
 The script handles `R_AARCH64_RELATIVE` addends for this image; it is not a general
 ELF loader and does not resolve symbol-dependent `R_AARCH64_ABS64` relocations.
+
+## Primary ClientInstance vtable: diagnostic evidence
+
+An RTTI-anchored scan finds one candidate in the reference image. The primary header
+at `0x138904a0` has offset-to-top zero and typeinfo `0x13891580` at `+8`. The latter's
+name pointer resolves to the NUL-terminated RTTI name `14ClientInstance`. Its address
+point is `0x138904b0`. The first 32 slots all relocate to executable code:
+
+| Slot from address point | RVA | Observation |
+|---|---:|---|
+| 24 | `0x9b7b338` | Existing `ClientInstance::update` signature match |
+| 30 | `0x9b7f63c` | Resolves a handle, then branches to `0xfd82e8c`; exact returned type unproven |
+| 31 | `0x9b7f6d0` | Resolves a handle via `0xaf682f0`; pointer-like result, exact type/lifetime unproven |
+
+These are **indices into a relocated pointer array**, not indices into `.rela.dyn`.
+For slot 31, the callee `0xaf682f0` follows an ECS lookup and branches to `0xfdb4244`,
+which returns a nullable pointer in `x0`. Another call at `0xb7a1554` passes its result
+to a member-like call at `0xaf60670`. These facts do not by themselves establish the
+C++ type or ownership contract. In particular, do not cache the returned pointer across
+world/respawn ticks without proving its lifetime.
+
+Reproduce offline:
+
+```
+python3 scripts/re/inspect_client_vtable.py libminecraftpe.so 0x9b7b338
+```
+
+`ClientVtableProbe` performs the corresponding mapping-guarded check at runtime,
+reports zero or multiple matches instead of guessing, and does not invoke or publish
+slots 30/31. The C++ probe was also tested offline using a private file mapping with
+relative relocations applied (not a full dynamic linker):
+
+```sh
+g++ -O2 -std=c++20 -I src scripts/re/check_client_probe.cpp \
+    src/android/ClientVtableProbe.cpp src/android/VtableTable.cpp -o /tmp/check_client_probe
+/tmp/check_client_probe libminecraftpe.so
+```
+
+It has not yet been tested in the Android process or on a device.

@@ -32,9 +32,9 @@ bool AndroidEnginePort::warned(EngineCall call) const {
 }
 
 void AndroidEnginePort::setClientInstance(void* clientInstance) {
-    if (clientInstance == clientInstance_) return;
     clientInstance_ = clientInstance;
-    // A new client instance means a new player and a new level (world change, respawn).
+    // Called once per client tick. The same ClientInstance can survive a world change
+    // or respawn, so never carry borrowed engine pointers from one tick to the next.
     localPlayer_ = nullptr;
     region_      = nullptr;
 }

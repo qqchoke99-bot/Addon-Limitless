@@ -199,7 +199,8 @@ if(TACZ_BUILD_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SettingsValues.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SessionInput.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/AndroidEnginePort.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/VtableTable.cpp")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/VtableTable.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ClientVtableProbe.cpp")
     # `pl::log::Logger` is header-only, but it needs `__android_log_print`; the host
     # stand-ins live in tests/pl (see tests/pl_stub.cpp).
     target_compile_definitions(tacz_host_tests PRIVATE TACZ_HOST_PL_STUB=1)
@@ -257,7 +258,8 @@ if(TACZ_BUILD_MOD)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ModSettings.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SettingsValues.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SessionInput.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/VtableTable.cpp")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/VtableTable.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ClientVtableProbe.cpp")
     target_link_libraries(${TACZ_MOD_LIBRARY} PRIVATE tacz_core)
     target_include_directories(${TACZ_MOD_LIBRARY} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/src"

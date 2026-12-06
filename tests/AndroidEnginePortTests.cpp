@@ -109,3 +109,24 @@ TEST_CASE("the NBT the session stores is handed straight back") {
     CHECK(port.heldGunNbt().at("magazine") == 17);
     CHECK(port.heldGunNbt().at("fireMode") == "AUTO");
 }
+
+TEST_CASE("a new tick invalidates borrowed pointers even if the client address is unchanged") {
+    FakeClientInstance client;
+    tacz::pack::GunPackRegistry packs;
+    android::EngineCallTable calls;
+    static int firstLevel = 1, secondLevel = 2;
+    static void* currentLevel = &firstLevel;
+    auto getRegion = +[](void*) -> void* { return currentLevel; };
+    calls.set(android::EngineCall::GetRegion, reinterpret_cast<std::uintptr_t>(getRegion));
+    android::AndroidEnginePort port(calls, &client, packs, logger());
+
+    port.setClientInstance(&client);
+    (void)port.clipBlocks({0, 0, 0}, {1, 0, 0});
+    REQUIRE(port.resolvedLevel() == &firstLevel);
+    currentLevel = &secondLevel;
+    port.setClientInstance(&client);
+    CHECK(port.resolvedLevel() == nullptr);
+    (void)port.clipBlocks({0, 0, 0}, {1, 0, 0});
+    CHECK(port.resolvedLevel() == &secondLevel);
+    currentLevel = &firstLevel;
+}

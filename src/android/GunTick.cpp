@@ -99,7 +99,8 @@ void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry cons
             image.getRegion      = vtable.getRegion;
             image.getLocalPlayer = vtable.getLocalPlayer;
         } else {
-            logger.warn("TaCZ: ClientInstance vtable unresolved: {}", vtable.error);
+            logger.warn("TaCZ: ClientInstance vtable: {} (candidates={}, address point={:#x})",
+                        vtable.error, vtable.candidates, vtable.addressPoint);
         }
     }
     auto const report = resolveEngineCalls(image, state.calls);

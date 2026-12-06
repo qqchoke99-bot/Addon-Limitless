@@ -12,6 +12,7 @@
 #include "android/GunTick.h"
 #include "android/SignatureScanner.h"
 #include "android/VtableTable.h"
+#include "android/ClientVtableProbe.h"
 
 namespace tacz::android {
 namespace {
@@ -70,13 +71,25 @@ ClientInstanceOffsets resolveClientInstance(Module const& module) {
     return out;
 }
 
-ClientInstanceVtable resolveClientInstanceVtable(Module const&, std::uintptr_t) {
-    // Earlier analysis mistook entries in .rela.dyn for runtime vtable records.
-    // Although the relocated pointer array can be identified offline, the receiver,
-    // return types and lifetime of its candidate accessors are not yet established.
-    // Do not publish callable addresses until those are independently verified.
+ClientInstanceVtable resolveClientInstanceVtable(Module const& module, std::uintptr_t update) {
     ClientInstanceVtable out;
-    out.error = "ClientInstance accessors not yet verified against runtime call sites";
+    std::vector<MemoryView::Range> ranges;
+    for (auto const* range : module.readableRanges())
+        ranges.push_back({range->start, range->end, range->executable});
+    auto const candidates = probeClientVtables({ranges.data(), ranges.size()}, update);
+    out.candidates = candidates.size();
+    if (candidates.size() != 1) {
+        out.error = "expected one ClientInstance primary vtable, found "
+                    + std::to_string(candidates.size());
+        return out;
+    }
+    // Expose the anchor for diagnostics only. No unverified candidate function is
+    // published to EnginePort; their signatures and lifetimes remain under review.
+    out.addressPoint = candidates[0].addressPoint;
+    out.origin = out.addressPoint - 2 * sizeof(std::uintptr_t);
+    out.update = candidates[0].update;
+    out.slotsRead = kClientCandidateSlot31 + 1;
+    out.error = "vtable anchored; accessor ABI and lifetimes still unverified";
     return out;
 }
 

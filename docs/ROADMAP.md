@@ -8,21 +8,33 @@ Android gameplay layer is re-implemented against `preloader-android` hooks. Beca
 stripped in `libminecraftpe.so`, every gameplay milestone needs signature/offset work against the 26.62
 library (the same technique the Addon-Limitless SDK uses).
 
+## Current status (authoritative)
+
+Portable code and host tests are in place for much of M1–M7, but **native guns do not
+fire on Android yet**. All 13 engine-call slots currently remain unresolved in production;
+the ClientInstance vtable probe is diagnostic only. Earlier device observations and CI
+results below refer to older builds, not the current commit. The latest correction to
+ELF relocation analysis is documented in `ENGINE-LAYOUT-26.62.md`.
+
+Do not push or run CI without explicit approval; CI is deferred until all milestones are
+done. Keep the Java camera bone out of converted geometry; do not add player render
+controller changes, scripted behavior fallbacks, or global touch firing callbacks.
+
 ## Milestones
 
 | # | Milestone | State | Notes |
 |---|---|---|---|
-| M1 | Core port + host tests + mod skeleton | ✅ done | `src/core` (pack/model/lua/gun), 1361 tests all passing, `src/main.cpp` |
-| M2 | Android build + `.levipack` green in CI | ✅ done | NDK r29, CMake, packaging; **loads on device** (70 guns / 25 ammo / 128 attachments parsed) |
+| M1 | Core port + host tests + mod skeleton | ✅ host foundation | `src/core` and host tests; runtime parity remains to be verified |
+| M2 | Android build + `.levipack` | 🟡 earlier build loaded | Current changes still require an Android rebuild and device verification; CI deferred |
 | M3 | Gun items from packs | ✅ portable done | `src/core/items/ItemCatalog` + BP/RP item defs; runtime registration needs the Android hooks |
-| M4 | First-person view-model | ⬜ | Bedrock geometry + skeletal animation, camera-bone attachment, ADS FOV |
+| M4 | First-person view-model | ⬜ | Android renderer, gun geometry + skeletal animation, ADS FOV; no Java camera bone |
 | M5 | Shoot / recoil / reload / heat | ⬜ | input, fire modes, recoil, reload state machine, muzzle/shell, audio |
 | M6 | Ballistics | ⬜ | hitscan + projectiles, penetration, damage falloff, headshots, tracers, bullet holes |
 | M7 | Attachments + refit screen | ⬜ | slot rules, variants, refit UI, laser colour, extended mags |
 | M8 | World content | ⬜ | gun smith table, ammo boxes/storage, pegboards, display cases, targets |
 | M9 | Third person / drops / item frames | ⬜ | 3P poses, slung guns, dropped-item and frame rendering |
 | M10 | Multiplayer + server authority | ⬜ | state sync, dedicated-server side (BDS) if required |
-| M11 | Settings, localization, polish | 🟡 portable | `src/core/config/RuntimeConfig` ported; config screen + HUD still need the Android UI layer |
+| M11 | Settings, localization, polish | 🟡 partial | Settings and HUD input registration exist; behavior integration and device testing remain |
 | M12 | Full-parity sign-off | ⬜ | feature matrix against the Windows port |
 
 ## M1 detail (done)
@@ -112,12 +124,11 @@ still enable the pack by hand from World Settings → Behavior Packs.
 
 The platform-independent TaCZ logic is now fully in `src/core` — `pack` (52 files), `model` (94),
 `lua` (9), `gun` (64) and `config` are file-for-file identical to upstream `TACZ-Bedrock`, plus the
-new `items` catalog. Nothing in M4–M12 has a portable piece that is still missing: aiming, arm poses,
-third-person poses, attachment placement, recoil, ballistics, heat, bolt, refit layout and the
-workbench data model are all header-only modules there already.
+new `items` catalog. Portable implementations cover parts of aiming, poses, recoil, ballistics, refit and
+workbench data, but they are not proof of feature completeness or Android parity.
 
-What is left for M4–M12 is therefore **one thing: the Android engine bridge** — calling that logic
-from the game. Every milestone needs the same three ingredients, none of which exist yet:
+Remaining work includes the Android engine bridge, Android-specific rendering and UI,
+world content, multiplayer transport and device verification. Prerequisites include:
 
 1. a built `libtacz_android.so` that LeviLauncher loads (M2),
 2. signature/offset resolution in `libminecraftpe.so` 1.26.62 (stripped, so no symbols),
@@ -130,10 +141,9 @@ Two on-device issues were hit and fixed along the way — a `dlopen` failure fro
 `PLGetModRegistration` (the registered instance is move-constructed, so loader state must not live
 on the mod object).
 
-The M4 bridge (`src/android/`) is in place: `SignatureScanner` + `ModuleMap` find
-`ClientInstance::update` in `libminecraftpe.so` 1.26.62 by a 40-byte pattern and recover the
-`ClientInstance` vtable from the slot that points at it, then `ClientInstance::hookClientInstanceUpdate`
-installs a `pl::memory::hook` detour and counts ticks.
+The bridge (`src/android/`) resolves `ClientInstance::update` by signature and installs
+a tick hook. The RTTI-anchored primary-vtable probe is diagnostic only: candidate player
+and region accessors have not had their types and lifetimes verified and are not called.
 
 **Android runtime contract:** LeviLauncher `System.load()`s each mod *before* it calls
 `System.loadLibrary("preloader")`, so a mod with an undefined `pl::memory::hook` dies in `dlopen` with
@@ -155,16 +165,14 @@ found in the read-only mapping through that bias. That read-only copy is also th
 hooks `ClientInstance::update` first, so the executable copy no longer matches the prologue signature.
 Co-hooking the same target is safe — `pl::memory::hook` keeps a per-target chain and rebuilds it.
 
-Because (2) and (3) can only be validated on a device, writing that bridge from this sandbox would
-produce code that has never been compiled or run — it would likely not load. The honest sequence is
-M2 first, then one milestone at a time with on-device logcat checks.
+The bridge and rendering integration require Android builds and on-device verification;
+host tests alone do not validate engine ABI or functionality.
 
 
 ## M4-M12 status (2026-12-05)
 
-Every milestone is now split into the part that does **not** need the engine and the
-part that does. The first part is written and unit-tested on the host; the second is a
-short, explicit list of engine calls behind `android::EnginePort`.
+The following lists existing portable foundations and remaining Android work. Portable
+coverage is not a claim of full parity or exhaustive testing.
 
 | M | Portable part (done, host-tested) | Engine part (remaining) |
 |---|---|---|
@@ -175,7 +183,7 @@ short, explicit list of engine calls behind `android::EnginePort`.
 | M8 world content | `pack/WorkbenchData`, `gun/WorkbenchCraft`, `model/*` | the three block entities |
 | M9 third person | `model` third-person poses | renderer |
 | M10 multiplayer | `refit::Request/Result`, `SyncedShooterData`, `RecoilMotionPacket` | packet transport |
-| M11 settings | `config/RuntimeConfig` | in-game config UI |
+| M11 settings | `config/RuntimeConfig`, Android settings/HUD registration | device verification and remaining behavior integration |
 | M12 sign-off | parity matrix vs. the Windows port | device verification |
 
 `android::EnginePort` is the whole remaining surface for M5/M6:
@@ -189,9 +197,9 @@ void spawnProjectile(...), damageEntity(...), spawnHole(...);
 void playSound(id, at), applyRecoil(pitch, yaw), showMessage(text);
 ```
 
-Each one is a signature-resolved engine call; the offsets are the same problem the
-existing `ClientInstance::update` hook already solved (and `getRegion` /
-`getLocalPlayer` vtable slots are already located).
+These engine calls are currently unresolved, and several port methods remain stubs.
+The primary vtable and candidate slot addresses are identified offline, but candidate
+receiver types, ABI, ownership and lifetimes still need independent validation.
 
 **Delivery:** the `.levipack` now bundles the default gun pack
 (`<mod>/data/gunpacks/tacz_default_gun`, 4194 files, 96 MiB raw / 61 MiB compressed),
@@ -207,7 +215,7 @@ everything it ships, so re-importing replaces the packs instead of leaving stale
   paths have no Android equivalent and must be re-derived.
 - **Server authority**: the Windows port runs a dedicated server; on Android the authoritative side is the
   integrated server / a BDS. Multiplayer parity may require a separate BDS mod.
-- **Pack size**: the default gun pack is ~107 MB; bundling it in the `.levipack` is optional and off by default.
+- **Pack size**: the default gun pack is large; verify the exact packaged contents when building a release.
 
 ## Conventions
 

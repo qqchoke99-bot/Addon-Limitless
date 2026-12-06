@@ -1,0 +1,30 @@
+// Non-calling diagnostic probe for the 1.26.62 ClientInstance primary vtable.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+#include "android/VtableTable.h"
+
+namespace tacz::android {
+
+struct ClientVtableCandidate {
+    std::uintptr_t addressPoint = 0;
+    std::uintptr_t typeinfo = 0;
+    std::uintptr_t update = 0;
+    std::uintptr_t slot30 = 0;
+    std::uintptr_t slot31 = 0;
+};
+
+// Slots are relative to the primary address point, not to an ELF relocation entry.
+inline constexpr std::size_t kClientUpdateSlot = 24;
+inline constexpr std::size_t kClientCandidateSlot30 = 30;
+inline constexpr std::size_t kClientCandidateSlot31 = 31;
+
+// Every read is bounds checked against memory's readable mappings. Finds all distinct
+// candidates; a caller must reject ambiguity. This establishes neither call signatures
+// nor object lifetime and must not be used to enable calls without further validation.
+[[nodiscard]] std::vector<ClientVtableCandidate> probeClientVtables(
+    MemoryView const& memory, std::uintptr_t updateAddress);
+
+} // namespace tacz::android
