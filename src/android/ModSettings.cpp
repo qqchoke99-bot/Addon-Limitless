@@ -6,6 +6,7 @@
 #include <pl/ModMenu.hpp>
 
 #include "config/RuntimeConfig.h"
+#include "android/GunTick.h"
 
 namespace tacz::android {
 namespace {
@@ -16,6 +17,12 @@ bool           sRegistered = false;
 } // namespace
 
 bool applySetting(std::string const& key, std::string const& value) {
+    if (key == "experimental_held_item_probe") {
+        bool const enabled = value == "true" || value == "1" || value == "on";
+        if (!enabled && value != "false" && value != "0" && value != "off") return false;
+        setHeldItemProbeEnabled(enabled);
+        return true;
+    }
     auto config = config::clientConfig();
     if (!applySettingValue(config, key, value)) return false;
     config.clamp();
@@ -48,6 +55,8 @@ bool registerModMenu(pl::log::Logger& logger) {
                                   : pl::modmenu::ConfigType::Text;
             module.config(entry.key, entry.displayName, type, value);
         }
+        module.config("experimental_held_item_probe", "Experimental held-item probe (read-only)",
+                      pl::modmenu::ConfigType::Toggle, "false");
         sRegistered = module.registerModule();
         if (!sRegistered) {
             logger.warn("TaCZ: the mod menu refused the module registration");

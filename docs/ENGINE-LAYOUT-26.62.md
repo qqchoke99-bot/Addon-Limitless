@@ -209,3 +209,17 @@ python3 -m unittest discover -s scripts/re/tests
 
 The script first requires the documented exact target SHA-256; its unique 80-byte
 windows are diagnostics, not portable signatures or permission to call these functions.
+
+
+### Opt-in held-item experiment
+
+The diagnostic can resolve the exact ClientInstance player getter, the unique
+`LocalPlayer` RTTI/slot-78 carried-item anchor, and the exact 80-byte raw-name prefix.
+Before making any call it compares live executable bytes to their signatures. During
+the update hook it checks the live client/player vtables and verifies the observed
+`player+0x590` inventory, selected hotbar slot, inventory container vtable slot 8,
+and selected ItemStack/weak-item pointers using fault-resistant self-memory reads.
+These checks do not establish object lifetime, exact C++ string ownership or ABI;
+the experiment is opt-in, read-only, not yet validated on a device, and may fail or
+crash. It does not turn on normal gun recognition or shooting. A partial/unqualified
+raw item name is only a candidate, and NBT `GunId` is not inspected.

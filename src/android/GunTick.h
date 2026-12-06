@@ -43,6 +43,10 @@ void shutdownGunTick();
 // received; it is stored for the engine port.
 void onClientTick(void* clientInstance);
 
+// Opt-in only: this read-only experiment calls still-unverified engine ABIs.
+void setHeldItemProbeEnabled(bool enabled) noexcept;
+[[nodiscard]] bool heldItemProbeEnabled() noexcept;
+
 [[nodiscard]] GunTickReport gunTickReport();
 
 } // namespace tacz::android

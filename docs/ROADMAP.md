@@ -12,8 +12,10 @@ library (the same technique the Addon-Limitless SDK uses).
 
 Portable code and host tests are in place for much of M1–M7, but **native guns do not
 fire on Android yet**. All 13 engine-call slots currently remain unresolved in production;
-the ClientInstance vtable probe is diagnostic only. Earlier device observations and CI
-results below refer to older builds, not the current commit. The latest correction to
+the ClientInstance vtable probe is diagnostic only. The 8f2e67d test build was observed
+on-device loading a world and showing an RPG-7 item while logging "no gun"; this confirms
+the tick hook and visible item, not gun recognition or shooting. Later builds still need
+device verification. The latest correction to
 ELF relocation analysis is documented in `ENGINE-LAYOUT-26.62.md`.
 
 The host-side session now preserves unrelated item metadata, latches semi-auto pulls,
@@ -268,3 +270,18 @@ pack registry, and permits reinitialization. Host tests exercise repeated attach
 and tick teardown with fake hook functions; actual launcher/device behavior is not yet
 verified. Bound keys and HUD input are ignored when no gun session is active, and are
 cleared on disable. This is not a substitute for detecting open game menus.
+
+
+### Experimental held-item diagnostic (not gameplay)
+
+A default-off `Experimental held-item probe (read-only)` Mod Menu toggle permits a
+version-specific diagnostic of the client/player/selected-stack chain. It requires
+unique signatures, matching live executable bytes, RTTI-anchored vtables, readable
+pointers, a hotbar selection and an executable inventory method; checks use
+`process_vm_readv` and the diagnostic disables itself when that fails. The returned
+raw item name is compared with loaded gun IDs only as a **candidate**: unqualified
+names require an assumed namespace, and GunId NBT has not yet been read. Candidate
+identification is not connected to GunSession and does not write state, consume ammo,
+or enable firing. The native getter/string ABI and engine object lifetimes remain
+unverified on Android; opt-in may crash on an incompatible game/device. Back up worlds
+before testing. No current device result or Android build is implied by host tests.

@@ -38,6 +38,8 @@ struct ClientInstanceVtable {
     std::uintptr_t update = 0;
     std::uintptr_t getRegion = 0;
     std::uintptr_t getLocalPlayer = 0;
+    // Diagnostic only; distinct from the production call table.
+    std::uintptr_t candidateLocalPlayer = 0;
     std::size_t candidates = 0;
     std::size_t slotsRead = 0;
     bool resolved = false;

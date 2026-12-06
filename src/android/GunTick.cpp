@@ -1,5 +1,6 @@
 #include "android/GunTick.h"
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -13,11 +14,15 @@
 #include "android/EnginePorts.h"
 #include "android/GunButtons.h"
 #include "android/GunSession.h"
+#include "android/HeldItemProbe.h"
+#include "android/HeldGunIdentity.h"
 #include "android/SessionInput.h"
 #include "config/RuntimeConfig.h"
 
 namespace tacz::android {
 namespace {
+
+std::atomic<bool> sHeldProbeEnabled{false};
 
 struct GunTickState {
     std::mutex                           mutex;
@@ -30,6 +35,14 @@ struct GunTickState {
     bool                                 inputsRegistered = false;
     std::uintptr_t                       clientAddressPoint = 0;
     void*                                lastProbedClient = nullptr;
+    Module const*                         module = nullptr;
+    HeldItemProbeBindings                heldProbe;
+    std::unique_ptr<HeldGunIdentityIndex> probeIdentities;
+    HeldItemProbeStatus                  probeStatus = HeldItemProbeStatus::Unavailable;
+    std::string                          probeName;
+    bool                                 probeReported = false;
+    std::int64_t                         lastProbeMs = -1;
+    std::int64_t                         lastLogMs = -1;
 
     static GunTickState& instance() {
         static GunTickState state;
@@ -72,6 +85,10 @@ void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry cons
     if (state.session != nullptr) return;
 
     state.logger = &logger;
+    std::vector<tacz::pack::ResourceId> gunIds;
+    gunIds.reserve(packs.guns().size());
+    for (auto const& [id, entry] : packs.guns()) { (void)entry; gunIds.push_back(id); }
+    state.probeIdentities = std::make_unique<HeldGunIdentityIndex>(gunIds);
 
     // Unverified engine accessors remain disabled until their ABI is established.
     EngineImage image;
@@ -83,7 +100,9 @@ void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry cons
         for (auto const* range : module->readableRanges()) {
             if (range->executable) image.executableSize = range->size();
         }
+        state.module = module;
         auto const vtable = resolveClientInstanceVtable(*module, clientUpdateAddress());
+        state.heldProbe = resolveHeldItemProbe(*module, vtable);
         state.clientAddressPoint = vtable.addressPoint;
         if (vtable.resolved) {
             image.vtableOrigin   = vtable.origin;
@@ -116,6 +135,13 @@ void shutdownGunTick() {
     state.ticks = 0;
     state.clientAddressPoint = 0;
     state.lastProbedClient = nullptr;
+    state.module = nullptr;
+    state.heldProbe = {};
+    state.probeIdentities.reset();
+    state.probeStatus = HeldItemProbeStatus::Unavailable;
+    state.probeName.clear();
+    state.probeReported = false;
+    state.lastProbeMs = state.lastLogMs = -1;
 }
 
 void onClientTick(void* clientInstance) {
@@ -134,11 +160,50 @@ void onClientTick(void* clientInstance) {
             matches ? "matches" : "does not match");
     }
     state.port->setClientInstance(clientInstance);
+    auto const time = nowMs();
+    if (sHeldProbeEnabled.load(std::memory_order_relaxed) && state.module &&
+        (state.lastProbeMs < 0 || time - state.lastProbeMs >= 250)) {
+        state.lastProbeMs = time;
+        auto const* module = state.module;
+        HeldItemProbeMemory memory{
+            safeReadProcessMemory,
+            [module](std::uintptr_t address, std::size_t size) {
+                for (auto const& r : module->ranges)
+                    if (r.readable && address >= r.start && address <= r.end && size <= r.end - address)
+                        return true;
+                return false;
+            },
+            [module](std::uintptr_t address, std::size_t size) {
+                return module->containsExecutable(address, size);
+            }
+        };
+        auto const result = probeHeldItem(clientInstance, state.heldProbe, memory);
+        if (!state.probeReported || state.probeStatus != result.status || state.probeName != result.rawName) {
+            state.probeReported = true;
+            state.probeStatus = result.status;
+            state.probeName = result.rawName;
+            if (state.logger) {
+                auto const candidate = state.probeIdentities
+                    ? identifyProbedGun(*state.probeIdentities, result.rawName) : std::nullopt;
+                if (candidate) {
+                    state.logger->info("TaCZ held-item probe: raw={} candidate={}{} (read-only; firing disabled)",
+                        result.rawName, candidate->id.toString(),
+                        candidate->assumedNamespace ? " [namespace assumed]" : "");
+                } else {
+                    state.logger->info("TaCZ held-item probe: {}{}{} (read-only; firing disabled)",
+                        heldItemProbeStatusName(result.status), result.rawName.empty() ? "" : ": ", result.rawName);
+                }
+            }
+        }
+    } else if (!sHeldProbeEnabled.load(std::memory_order_relaxed)) {
+        state.probeReported = false;
+        state.lastProbeMs = -1;
+    }
 
     auto input = liveInput().consume();
     input.autoReload = config::clientConfig().autoReload;
 
-    auto const result = state.session->tick(nowMs(), input);
+    auto const result = state.session->tick(time, input);
 
     state.report.active      = state.session->runtime() != nullptr;
     liveInput().setEnabled(state.report.active);
@@ -147,11 +212,21 @@ void onClientTick(void* clientInstance) {
     state.report.entityHits  = result.entityHits;
     state.report.blockHits   = result.blockHits;
 
-    // One status line a second keeps logcat readable without hiding a state change.
-    if (state.logger != nullptr && (state.ticks == 1 || state.ticks % 20 == 0)) {
+    // ClientInstance::update may run faster than game ticks: rate-limit by time,
+    // not hook count, to avoid flooding logcat during device testing.
+    if (state.logger != nullptr && (state.lastLogMs < 0 || time - state.lastLogMs >= 5000)) {
+        state.lastLogMs = time;
         state.report.status = state.session->statusLine();
         state.logger->info("TaCZ: {}", state.report.status);
     }
+}
+
+void setHeldItemProbeEnabled(bool enabled) noexcept {
+    sHeldProbeEnabled.store(enabled, std::memory_order_relaxed);
+}
+
+bool heldItemProbeEnabled() noexcept {
+    return sHeldProbeEnabled.load(std::memory_order_relaxed);
 }
 
 GunTickReport gunTickReport() {

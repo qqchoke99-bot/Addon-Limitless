@@ -103,6 +103,7 @@ ClientInstanceVtable resolveClientInstanceVtable(Module const& module, std::uint
         out.error = "accessor signatures are ambiguous or disagree with the primary vtable";
         return out;
     }
+    out.candidateLocalPlayer = candidates[0].slot31;
     // Image and vtable agreement is useful diagnostics, but does not prove that
     // the receiver survives update or that borrowed pointers are valid on-device.
     // Do not publish either function until those lifecycle checks are established.

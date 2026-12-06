@@ -45,4 +45,19 @@ private:
     std::map<std::string, std::optional<pack::ResourceId>> generated_;
     std::map<pack::ResourceId, bool> known_;
 };
+// A raw-name probe may omit the namespace (as it does for vanilla items). This
+// is only a diagnostic candidate; without reading GunId NBT it must never be
+// used to authorize gameplay or a write, even when the name is qualified.
+struct ProbeGunCandidate {
+    pack::ResourceId id;
+    bool assumedNamespace = false;
+};
+inline std::optional<ProbeGunCandidate> identifyProbedGun(HeldGunIdentityIndex const& index,
+                                                           std::string_view rawName) {
+    bool const assumed = rawName.starts_with("gun_");
+    std::string name = assumed ? std::string("tacz:") + std::string(rawName) : std::string(rawName);
+    auto id = index.resolve(name, nlohmann::json::object());
+    if (!id) return std::nullopt;
+    return ProbeGunCandidate{*id, assumed};
+}
 } // namespace tacz::android

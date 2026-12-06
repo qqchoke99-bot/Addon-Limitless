@@ -54,3 +54,19 @@ TEST_CASE("shipped generated gun definitions resolve to their pack identities") 
     }
 }
 #endif
+
+TEST_CASE("raw-name candidates never silently resolve namespace collisions") {
+    using namespace tacz;
+    android::HeldGunIdentityIndex index(std::vector<pack::ResourceId>{{"tacz", "rpg7"}});
+    auto full = android::identifyProbedGun(index, "tacz:gun_rpg7");
+    REQUIRE(full); CHECK(full->id == pack::ResourceId{"tacz", "rpg7"});
+    CHECK_FALSE(full->assumedNamespace);
+    auto unqualified = android::identifyProbedGun(index, "gun_rpg7");
+    REQUIRE(unqualified); CHECK(unqualified->assumedNamespace);
+    CHECK(unqualified->id == full->id);
+    CHECK_FALSE(android::identifyProbedGun(index, "other:gun_rpg7"));
+    CHECK_FALSE(android::identifyProbedGun(index, "tacz:modern_kinetic_gun"));
+    android::HeldGunIdentityIndex collision({{"tacz", "rpg7"}, {"other", "rpg7"}});
+    CHECK_FALSE(android::identifyProbedGun(collision, "tacz:gun_rpg7"));
+    CHECK_FALSE(android::identifyProbedGun(collision, "gun_rpg7"));
+}
