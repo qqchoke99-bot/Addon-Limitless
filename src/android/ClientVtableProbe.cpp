@@ -80,6 +80,12 @@ std::vector<ClientVtableCandidate> probeClientVtables(
     }
     return result;
 }
+bool clientAccessorAnchorsAgree(ClientVtableCandidate const& candidate,
+    std::span<std::uintptr_t const> regionHits, std::span<std::uintptr_t const> playerHits) {
+    return candidate.slot30 != 0 && candidate.slot31 != 0 &&
+           regionHits.size() == 1 && playerHits.size() == 1 &&
+           regionHits[0] == candidate.slot30 && playerHits[0] == candidate.slot31;
+}
 bool clientVptrMatches(void const* liveReceiver, std::uintptr_t addressPoint) {
     if (!liveReceiver || !addressPoint) return false;
     std::uintptr_t vptr = 0;

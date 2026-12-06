@@ -4,17 +4,18 @@
 // Kept in its own header (no preloader dependency) so the host tests can pin
 // it. The prologue at RVA 0x09b7b338 is
 //
-//     stp x28,x19,[sp,#-0x60]!   ; fc190fe8
-//     stp x29,x30,[sp,#0x10]     ; a9017bfd
-//     ...                        ; six more callee-saved pairs
-//     add x29, sp, #0            ; 910043fd
-//     sub sp, sp, #0x4c0         ; d11303ff
-//     mrs x25, tpidr_el0         ; d53bd059   <- thread-local cache
-//     ...                        ; 12 bytes of accessors
-//     mov x20, x1                ; f403012a   (second bool argument)
-//     mov x19, x0                ; f30300aa   (this)
+//     str d8, [sp, #-0x70]!
+//     stp x29, x30, [sp, #0x10]
+//     ...                        ; save callee-saved registers
+//     add x29, sp, #0x10
+//     sub sp, sp, #0x4c0
+//     mrs x25, tpidr_el0
+//     mov w21, w2                ; second bool argument
+//     mov w20, w1                ; first bool argument
+//     mov x19, x0                ; this
 //
-// The 40-byte pattern below matched exactly once in the library's .text.
+// The 60-byte pattern below matched exactly once in the library's .text.
+// The normal epilogue returns a byte in w0; upstream declares bool update(bool, bool).
 
 #pragma once
 

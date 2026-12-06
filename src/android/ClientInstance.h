@@ -4,19 +4,7 @@
 //
 // The offsets below were derived from the 1.26.62.01_RC0 AArch64
 // libminecraftpe.so (342,231,392 bytes) and verified by scanning its .text:
-// the prologue at RVA 0x09b7b338 is
-//
-//     stp x28,x19,[sp,#-0x60]!   ; fc190fe8
-//     stp x29,x30,[sp,#0x10]     ; a9017bfd
-//     ...                        ; six more callee-saved pairs
-//     add x29, sp, #0            ; 910043fd
-//     sub sp, sp, #0x4c0         ; d11303ff
-//     mrs x25, tpidr_el0         ; d53bd059   <- thread-local cache
-//     ...                        ; 12 bytes of accessors
-//     mov x20, x1                ; f403012a   (second bool arg)
-//     mov x19, x0                ; f30300aa   (this)
-//
-// and the 40-byte signature used here matches exactly once in the whole .text.
+// see ClientInstanceSignature.h for the prologue and signature details.
 
 #pragma once
 
@@ -56,7 +44,8 @@ struct ClientInstanceVtable {
     std::string error;
 };
 
-// Fail closed until the candidate accessors' receiver and return types are verified.
+// Checks the RTTI anchor against per-accessor instruction signatures for diagnostics.
+// Does not publish callable accessors until their lifecycle is verified on-device.
 [[nodiscard]] ClientInstanceVtable resolveClientInstanceVtable(Module const& module,
                                                                std::uintptr_t updateAddress);
 

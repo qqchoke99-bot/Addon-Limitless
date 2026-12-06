@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 #include "android/VtableTable.h"
 
@@ -26,6 +27,11 @@ inline constexpr std::size_t kClientCandidateSlot31 = 31;
 // nor object lifetime and must not be used to enable calls without further validation.
 [[nodiscard]] std::vector<ClientVtableCandidate> probeClientVtables(
     MemoryView const& memory, std::uintptr_t updateAddress);
+
+// Require a unique independently scanned signature for each function and exact
+// agreement with the RTTI-anchored primary table.
+[[nodiscard]] bool clientAccessorAnchorsAgree(ClientVtableCandidate const& candidate,
+    std::span<std::uintptr_t const> regionHits, std::span<std::uintptr_t const> playerHits);
 
 // Called only while the engine has handed us a live ClientInstance receiver on the
 // update hook. It reads the primary vptr but never dereferences it or calls a method.

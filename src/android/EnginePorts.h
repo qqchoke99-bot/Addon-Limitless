@@ -28,7 +28,7 @@ namespace tacz::android {
 // until independently verified against call sites and on device.
 enum class EngineCall : unsigned char {
     GetLocalPlayer,      // ClientInstance* -> LocalPlayer*
-    GetRegion,           // ClientInstance* -> Level*
+    GetRegion,           // ClientInstance* -> BlockSource*
     // Candidate ABI remains unverified; not currently resolved on Android.
     GetPlayerPosition,
     GetPlayerRotation,   // LocalPlayer* -> (pitch, yaw)

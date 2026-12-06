@@ -148,8 +148,9 @@ Two on-device issues were hit and fixed along the way — a `dlopen` failure fro
 on the mod object).
 
 The bridge (`src/android/`) resolves `ClientInstance::update` by signature and installs
-a tick hook. The RTTI-anchored primary-vtable probe is diagnostic only: candidate player
-and region accessors have not had their types and lifetimes verified and are not called.
+a tick hook. Upstream declarations and target signatures corroborate the player and
+BlockSource accessors, but the RTTI-anchored probe is diagnostic only: receiver and
+borrowed-pointer lifetimes have not been validated on-device, so accessors are not called.
 
 **Android runtime contract:** LeviLauncher `System.load()`s each mod *before* it calls
 `System.loadLibrary("preloader")`, so a mod with an undefined `pl::memory::hook` dies in `dlopen` with
@@ -204,8 +205,10 @@ void playSound(id, at), applyRecoil(pitch, yaw), showMessage(text);
 ```
 
 These engine calls are currently unresolved, and several port methods remain stubs.
-The primary vtable and candidate slot addresses are identified offline, but candidate
-receiver types, ABI, ownership and lifetimes still need independent validation.
+The primary vtable and candidate slot addresses are identified offline and corroborated
+by upstream interfaces, but receiver/ownership lifetimes still need device validation.
+The update hook now forwards two bool arguments and preserves the bool return, based on
+the target image and upstream declarations; this ABI fix also needs an Android test.
 
 **Delivery:** the `.levipack` now bundles the default gun pack
 (`<mod>/data/gunpacks/tacz_default_gun`, 4194 files, 96 MiB raw / 61 MiB compressed),

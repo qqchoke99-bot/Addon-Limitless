@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "android/ClientInstanceSignature.h"
+#include "android/ClientAccessorSignatures.h"
 #include "android/ModuleMap.h"
 #include "android/SignatureScanner.h"
 
@@ -216,4 +217,17 @@ TEST_CASE("parseMaps tolerates malformed lines") {
     REQUIRE(modules.size() == 1);
     CHECK(modules[0].ranges[0].start == 0);
     CHECK(modules[0].ranges[0].size() == 0x10);
+}
+
+TEST_CASE("client accessor signatures are distinct and parse completely") {
+    auto const region = android::parsePattern(android::kClientRegionSignature);
+    auto const player = android::parsePattern(android::kClientPlayerSignature);
+    REQUIRE(android::isValid(region));
+    REQUIRE(android::isValid(player));
+    CHECK(region.bytes.size() == 72);
+    CHECK(player.bytes.size() == 72);
+    CHECK(android::matchesAt(region.bytes, 0, region));
+    CHECK(android::matchesAt(player.bytes, 0, player));
+    CHECK_FALSE(android::matchesAt(player.bytes, 0, region));
+    CHECK_FALSE(android::matchesAt(region.bytes, 0, player));
 }

@@ -96,3 +96,17 @@ TEST_CASE("live receiver vptr diagnostic compares only the primary pointer") {
     CHECK_FALSE(clientVptrMatches(nullptr, found[0].addressPoint));
     CHECK_FALSE(clientVptrMatches(receiver, 0));
 }
+
+TEST_CASE("client accessors require unique signatures agreeing with vtable") {
+    Fixture f;
+    auto found = probeClientVtables(f.view(), f.update());
+    REQUIRE(found.size() == 1);
+    std::array<std::uintptr_t, 1> region{found[0].slot30};
+    std::array<std::uintptr_t, 1> player{found[0].slot31};
+    CHECK(clientAccessorAnchorsAgree(found[0], region, player));
+    std::array<std::uintptr_t, 2> duplicate{player[0], player[0] + 4};
+    CHECK_FALSE(clientAccessorAnchorsAgree(found[0], region, duplicate));
+    CHECK_FALSE(clientAccessorAnchorsAgree(found[0], {}, player));
+    player[0]++;
+    CHECK_FALSE(clientAccessorAnchorsAgree(found[0], region, player));
+}

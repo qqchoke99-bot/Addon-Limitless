@@ -26,8 +26,8 @@ would execute `udf #0`; the loader's value and page permissions matter.
 
 The relocated pointer sequence starting at `0x13890530` includes the signature
 match `0x9b7b338` at `0x13890570` and the candidates `0x9b7f63c` and `0x9b7f6d0`
-at `0x138905a0` and `0x138905a8`. The beginning of this sequence is **not proven**
-to be an ABI address point. A pointer in executable memory does not establish its
+at `0x138905a0` and `0x138905a8`. This sequence starts inside a table rather
+than at its ABI address point; the RTTI-anchored address point is described below. A pointer in executable memory does not establish its
 receiver, semantics, calling convention, or ownership. The accessors therefore remain
 disabled pending call-site and device verification.
 
@@ -109,3 +109,47 @@ valid across ticks.
 The Android tick hook also reports whether the live receiver's primary vptr matches
 the diagnostic address point. It only reads the pointer and makes **no** candidate
 method calls. A successful offline check does not predict what a device will report.
+
+
+## Upstream corroboration and update ABI (2026-12-05)
+
+The [Android LeviLauncher source](https://github.com/LiteLDev/LeviLauncher-Android/tree/b9999ae57a8383eea15ce0279d0e832b10c7c424)
+loads the game's `libminecraftpe.so`; it is a launcher, not the Minecraft engine's
+source code. [LeviLamina's generated IClientInstance declarations](https://github.com/LiteLDev/LeviLamina/blob/b6b6bbf005203eea9eace18ce3e5967970a6795d/src/client/common/mc/client/game/IClientInstance.h)
+name adjacent `BlockSource* getRegion()` and `LocalPlayer* getLocalPlayer() const`
+and declare `bool update(bool, bool)`. LeviLamina's declarations are useful
+cross-platform evidence, not a guarantee that a different binary has the same ABI.
+
+Independently, [BedrockTools' Android SDK](https://github.com/QYCottage/BedrockTools/blob/b1cc163d2dca781bb2044183d2c7a20e38d70cdf/include/bedrocktools/sdk/offsets/Core.hpp)
+labels client slots 30 and 31 with those names, and player slot 78 as carried item.
+Its [wildcard signatures](https://github.com/QYCottage/BedrockTools/blob/b1cc163d2dca781bb2044183d2c7a20e38d70cdf/src/sdk/memory/Signatures.cpp)
+for update and local-player getter each match the target `.text` exactly once: at
+`0x9b7b338` and `0x9b7f6d0`, respectively. Thus slot 30 is strongly indicated to
+return a **BlockSource**, not a Level. Slot 31 is strongly indicated to return a
+LocalPlayer, but the returned pointer's lifetime and the hook receiver's lifetime after
+update are not established. Exact target-derived 72-byte prefixes for each candidate
+are checked uniquely at runtime against the RTTI-anchored vtable. Even agreement
+remains diagnostic only; the runtime does not publish or call either accessor.
+
+The reference image SHA-256 is
+`4de40e1dcbbca6d4773af57fa6753afd991b95878bc5d51dcceaebf0d65283d8`.
+With a checkout of the pinned BedrockTools source, reproduce the independent scan:
+
+```sh
+python3 scripts/re/scan_upstream_signatures.py libminecraftpe.so \
+    /path/to/BedrockTools/src/sdk/memory/Signatures.cpp
+```
+
+The target update prologue copies `w2` to `w21` and `w1` to `w20`. Its normal
+return path reads a byte at `0x9b7b9a8`, moves it into `w0` at `0x9b7b9c4`,
+and returns at `0x9b7b9e8`. This agrees with LeviLamina's bool return and two bool
+arguments. The TaCZ detour now forwards both arguments and preserves that return
+value after its post-update callback. BedrockTools' [one-bool pointer-return hook](https://github.com/QYCottage/BedrockTools/blob/b1cc163d2dca781bb2044183d2c7a20e38d70cdf/src/core/GameHooks.cpp)
+is inconsistent with this evidence and must not be used as the ABI reference.
+The change remains unvalidated on Android.
+
+LocalPlayer slot 78 in this target points to `0x1020287c`: it reads a pointer at
+`this+0x590`, checks a byte at `+0xb0`, and either returns a global pointer or
+indirectly calls a method with a selected index from `+0x10`. This is consistent
+with an inventory accessor but does not independently prove `ItemStack` layout,
+identifier string ABI, lifetime, or actual held-item behavior; it is not enabled.
