@@ -153,7 +153,7 @@ private:
         InstalledAttachments       attachments {};
         std::optional<int64_t>     lastShotMs;
         int64_t                    reloadEndsMs = -1;
-        int64_t                    lastHeatMs   = 0;
+        std::optional<int64_t>     lastHeatMs; // initialized on draw; reset on trigger
     };
 
     ShotEvent shootRound(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,

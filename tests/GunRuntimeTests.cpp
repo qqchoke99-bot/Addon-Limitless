@@ -357,4 +357,77 @@ TEST_CASE("huge reload durations saturate without integer overflow") {
     CHECK(runtime.ammo().magazine == 0);
 }
 
+TEST_CASE("runtime heat uses draw time and the default TACZ cooling rule") {
+    Fixture fixture;
+    auto const& entry = fixture.gun("ak47");
+    auto data = entry.data;
+    data.heat = tacz::pack::GunHeatData{};
+    data.heat->coolingDelay = 1000;
+    data.heat->coolingMultiplier = 10;
+    GunRuntime runtime(data, tacz::gun::identityFor(entry.id));
+    REQUIRE(runtime.restoreState({{"heat", 10.0}, {"heat_locked", false}}));
+    runtime.tick(50000);
+    CHECK(runtime.heat().amount == doctest::Approx(10));
+    runtime.tick(50999);
+    CHECK(runtime.heat().amount == doctest::Approx(10));
+    runtime.tick(51000);
+    CHECK(runtime.heat().amount == doctest::Approx(9));
+    runtime.tick(51050);
+    CHECK(runtime.heat().amount == doctest::Approx(7.95));
+}
+
+TEST_CASE("runtime overheat cools after delay and unlocks only when empty") {
+    Fixture fixture;
+    auto const& entry = fixture.gun("ak47");
+    auto data = entry.data;
+    data.heat = tacz::pack::GunHeatData{};
+    data.heat->overHeatTime = 3000;
+    data.heat->coolingMultiplier = 10;
+    GunRuntime runtime(data, tacz::gun::identityFor(entry.id));
+    REQUIRE(runtime.restoreState({{"heat", 10.0}, {"heat_locked", true}}));
+    runtime.tick(1000);
+    runtime.tick(3999);
+    CHECK(runtime.heat().amount == doctest::Approx(10));
+    runtime.tick(4000);
+    CHECK(runtime.heat().amount == doctest::Approx(7));
+    CHECK(runtime.heat().locked);
+    runtime.tick(5000);
+    CHECK(runtime.heat().amount == doctest::Approx(3));
+    CHECK(runtime.heat().locked);
+    runtime.tick(6000);
+    CHECK(runtime.heat().amount == doctest::Approx(0));
+    CHECK_FALSE(runtime.heat().locked);
+}
+
+TEST_CASE("burst follow-up heat does not reset the trigger cooling timestamp") {
+    Fixture fixture;
+    auto const& entry = fixture.gun("b93r");
+    auto data = entry.data;
+    data.heat = tacz::pack::GunHeatData{};
+    data.heat->coolingDelay = 1000;
+    data.heat->coolingMultiplier = 10;
+    data.heat->perShot = 3;
+    GunRuntime runtime(data, tacz::gun::identityFor(entry.id));
+    auto first = runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(1000));
+    REQUIRE(first.fired);
+    auto second = runtime.tryBurstFollowUp({0,0,0}, {0,0,1}, triggerAt(1100), first.inaccuracy);
+    REQUIRE(second.fired);
+    CHECK(runtime.heat().amount == doctest::Approx(6));
+    runtime.tick(2000);
+    CHECK(runtime.heat().amount == doctest::Approx(5));
+}
+
+TEST_CASE("infinite reserve does not disable the reload action") {
+    Fixture fixture;
+    auto const& entry = fixture.gun("ak47");
+    auto data = entry.data;
+    data.reload.infinite = true;
+    GunRuntime runtime(data, tacz::gun::identityFor(entry.id));
+    REQUIRE(runtime.restoreState({{"magazine", 0}, {"chambered", false}}));
+    REQUIRE(runtime.startReload(0));
+    CHECK(runtime.tick(60000));
+    CHECK(runtime.ammo().magazine == data.ammoAmount - 1);
+    CHECK(runtime.ammo().barrel);
+}
+
 #endif // TACZ_GUNPACK_DIR

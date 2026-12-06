@@ -23,7 +23,8 @@ map generated item identifiers and TaCZ gun-state fields, rejecting ambiguous id
 and malformed values; they do not yet read or write Bedrock ItemStack/NBT objects. The
 `hold_to_aim` and `auto_reload` settings are wired to input/session policy. The
 host session schedules bounded burst follow-up rounds and handles default reload phase
-timing, but it does not run each gun's Lua reload/shot logic or consume real inventory.
+timing and heat cooling, but it does not run each gun's Lua reload/shot/heat logic or
+consume real inventory.
 Ammunition authority, real held-item detection and actual sound/projectile output are
 still missing, so these changes do not establish parity.
 
@@ -249,4 +250,6 @@ Lua gun scripts, or an Android inventory adapter. Burst timing is tick-quantized
 late tick emits due rounds together. Default reload times use feed and cooldown as
 elapsed-from-start boundaries and chamber a round on an empty closed-bolt reload. The
 host model still assumes reserve ammunition is available; **do not treat this as native
-inventory or multiplayer behavior**. A same-slot replacement cannot yet be detected.
+inventory or multiplayer behavior**. Default heat cooling now uses the shared TACZ
+rule and resets its clock on drawing or triggering, not each burst follow-up; scripted
+heat remains unwired. A same-slot replacement cannot yet be detected.

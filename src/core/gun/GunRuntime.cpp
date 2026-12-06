@@ -144,7 +144,7 @@ bool GunRuntime::startReload(int64_t nowMs) {
     auto const& data = *held_->data;
     if (isReloading(held_->reload.type)) return false;
     if (data.reload.type == pack::FeedType::Inventory) return false; // fed straight from inventory
-    if (data.reload.infinite) return false;
+    // Infinite reserve removes the need for ammunition consumption, not reload itself.
     if (held_->ammo.magazine >= magazineCapacity()) return false;
 
     bool empty = availableRounds(data.bolt.value_or(pack::Bolt::OpenBolt), held_->ammo) < 1;
@@ -167,20 +167,12 @@ bool GunRuntime::tick(int64_t nowMs, bool inWater) {
     auto& data = *held.data;
     bool reloadFinished = false;
 
-    // Heat cooling. TACZ only cools while the gun is drawn and not overheating-locked.
-    if (data.heat && !held.heat.locked) {
-        auto elapsed = nowMs - held.lastHeatMs;
-        if (elapsed > data.heat->coolingDelay) {
-            held.heat.amount = std::max(0.f,
-                held.heat.amount - static_cast<float>(elapsed) / 1000.f * data.heat->coolingMultiplier);
-            held.lastHeatMs  = nowMs;
-        }
-    } else if (data.heat && held.heat.locked) {
-        // Overheat unlocks after over_heat_time.
-        if (nowMs - held.lastHeatMs > data.heat->overHeatTime) {
-            held.heat = {};
-            held.lastHeatMs = nowMs;
-        }
+    // Default heat cooling follows the shared TACZ rule: a fresh draw starts
+    // the clock, and the original trigger timestamp is retained across ticks.
+    // Gun-specific Lua tick_heat overrides are not yet connected here.
+    if (data.heat) {
+        if (!held.lastHeatMs) held.lastHeatMs = nowMs;
+        coolHeat(*data.heat, held.heat, nowMs, *held.lastHeatMs);
     }
 
     // Reload countdown. A single tick can jump past both phases (a stutter, or a test
@@ -286,7 +278,7 @@ ShotEvent GunRuntime::shootRound(glm::dvec3 const& eyePosition, glm::dvec3 const
     float const preparedHeat = held.heat.amount;
     if (data.heat) {
         addShotHeat(*data.heat, held.heat);
-        held.lastHeatMs = context.nowMs;
+        if (!burstInaccuracy) held.lastHeatMs = context.nowMs;
     }
 
     auto const type     = inaccuracyType(context.aiming, context.sneaking, context.speedPerTick, context.crawling);
