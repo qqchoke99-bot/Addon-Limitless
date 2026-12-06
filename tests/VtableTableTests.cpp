@@ -227,3 +227,20 @@ TEST_CASE("a plain reader stops where the pointers stop being code") {
     CHECK(table.slots.size() == 3);
     CHECK(table.detail.find("executable") != std::string::npos);
 }
+
+TEST_CASE("plain-vtable indices start after the typeinfo word") {
+    // The off-by-two that this pins: it is tempting to count the offset-to-top and the
+    // typeinfo as slots, which shifts every index and lands the position getter on a
+    // different function entirely. Slot 0 must be the word at typeinfo + 8.
+    FakePlainVtable fake(4);
+    auto const table = readPlainVtable(
+        PlainVtableSpec{ .typeinfoWord = fake.typeinfoWord, .typeinfo = fake.typeinfo },
+        fake.view());
+    REQUIRE(table.valid());
+    CHECK(table.slots.at(0).token == fake.typeinfoWord + 8);
+
+    // slotAddress is consistent with that numbering.
+    CHECK(slotAddress(table, 0) == table.slots.at(0).fn);
+    CHECK(slotAddress(table, 3) == table.slots.at(3).fn);
+    CHECK(slotAddress(table, 4) == 0);          // past the end is not addressable
+}

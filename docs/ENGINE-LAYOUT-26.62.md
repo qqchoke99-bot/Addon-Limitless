@@ -98,13 +98,15 @@ file and no addend exists. `scripts/re/engine.py` now includes both relocation k
 Table: file `0x139f74d0` (`.data.rel.ro`), typeinfo word at `+8`. Useful members, all
 identified by disassembly rather than by name:
 
+Slot 0 is the word just after the typeinfo pointer (`0x139f74e0`); the table runs 247
+slots. The useful members:
+
 | slot | function | what it is |
 |---|---|---|
-| 15 | `0xfd8ed18` | reads `x8 = [this+0x228]`, returns `s0,s1,s2 = x8[0..2]` — a **position getter**, three floats in registers |
-| 16 | `0xfd8ed28` | `0.5 * max([this+0x230][6], [this+0x230][7])` — height, i.e. half the collision box |
-| 17 | `0xfd8ed44` | reads `this+0x228` (lower corner) and `this+0x230`, subtracts — **bounds / centre** |
-| 20 | `0x10206440` | |
-| 23 | `0x1020bb84` | starts with `ret`; then `strb w1, [x0, #0xa88]` — a setter fused after an empty virtual |
+| 13 | `0xfd8ed18` | reads `x8 = [this+0x228]`, returns `s0,s1,s2 = x8[0..2]` — a **position getter**, three floats in registers |
+| 14 | `0xfd8ed28` | `0.5 * max([this+0x230][6], [this+0x230][7])` — height, i.e. half the collision box |
+| 15 | `0xfd8ed44` | reads `this+0x228` (lower corner) and `this+0x230`, subtracts — **bounds / centre** |
+| 23 | `0xfd8ed3c`.. | `ldr x0, [x0, #0xca8]` then a virtual tail-call, at slots 212-215 (`0xaf68918`, `0xaf66f28`, `0xaf66f38`, `0xaf68794`) — capability-style accessors through a `+0xca8` sub-object |
 
 `Player` (the base) adds ~50 slots before these; position/rotation at the `Actor` level are
 further down and still unmapped. The important shape is now known: **3 floats returned in

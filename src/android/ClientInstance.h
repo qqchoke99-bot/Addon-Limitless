@@ -55,9 +55,11 @@ constexpr std::size_t Player  = 15;  // resolve(this + 0x240), then slot 0x10 ->
 
 // LocalPlayer's vtable is a plain pointer array (see docs/ENGINE-LAYOUT-26.62.md), so its
 // indices are unrelated to ClientInstance's. This one was identified by disassembly: it
-// reads `[this+0x228]` and returns three floats.
+// reads `[this+0x228]` and returns three floats. Slot 0 is the first word after the
+// typeinfo, so the position getter is at index 13 (slot 14's `getHeight` and slot 15's
+// bounds accessor are what confirm it).
 namespace local_player_slot {
-constexpr std::size_t Position = 15;
+constexpr std::size_t Position = 13;
 } // namespace local_player_slot
 
 // The typeinfo object of a class, found by its mangled name; 0 when absent. Only used to
