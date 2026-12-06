@@ -1,0 +1,218 @@
+# TaCZ Bedrock Android — roadmap to full parity
+
+Target: Minecraft Bedrock **1.26.62.\***, Android arm64-v8a, LeviLauncher `preload-native`.
+Reference: the Windows port `MRUIAW/TACZ-Bedrock` (LeviLamina 26.60.12) and upstream TaCZ 1.2.0.
+
+The port is **hybrid**: the platform-independent TaCZ core is reused verbatim from the Windows port, and the
+Android gameplay layer is re-implemented against `preloader-android` hooks. Because the game's C++ symbols are
+stripped in `libminecraftpe.so`, every gameplay milestone needs signature/offset work against the 26.62
+library (the same technique the Addon-Limitless SDK uses).
+
+## Milestones
+
+| # | Milestone | State | Notes |
+|---|---|---|---|
+| M1 | Core port + host tests + mod skeleton | ✅ done | `src/core` (pack/model/lua/gun), 1361 tests all passing, `src/main.cpp` |
+| M2 | Android build + `.levipack` green in CI | ✅ done | NDK r29, CMake, packaging; **loads on device** (70 guns / 25 ammo / 128 attachments parsed) |
+| M3 | Gun items from packs | ✅ portable done | `src/core/items/ItemCatalog` + BP/RP item defs; runtime registration needs the Android hooks |
+| M4 | First-person view-model | ⬜ | Bedrock geometry + skeletal animation, camera-bone attachment, ADS FOV |
+| M5 | Shoot / recoil / reload / heat | ⬜ | input, fire modes, recoil, reload state machine, muzzle/shell, audio |
+| M6 | Ballistics | ⬜ | hitscan + projectiles, penetration, damage falloff, headshots, tracers, bullet holes |
+| M7 | Attachments + refit screen | ⬜ | slot rules, variants, refit UI, laser colour, extended mags |
+| M8 | World content | ⬜ | gun smith table, ammo boxes/storage, pegboards, display cases, targets |
+| M9 | Third person / drops / item frames | ⬜ | 3P poses, slung guns, dropped-item and frame rendering |
+| M10 | Multiplayer + server authority | ⬜ | state sync, dedicated-server side (BDS) if required |
+| M11 | Settings, localization, polish | 🟡 portable | `src/core/config/RuntimeConfig` ported; config screen + HUD still need the Android UI layer |
+| M12 | Full-parity sign-off | ⬜ | feature matrix against the Windows port |
+
+## M1 detail (done)
+
+- Ported `src/pack`, `src/model`, `src/lua`, `src/gun` (~24k lines) and the upstream test suite.
+- Platform shims: `TrailBreadcrumb` writer ported from Win32 to `std::ofstream`; `std::format` → `fmt::format`;
+  `SkinPixelMemoryTests` (SEH/`VirtualQuery`) excluded pending a POSIX port.
+- `src/main.cpp` registers the mod, discovers gun packs and loads them through `tacz::pack::GunPackRegistry`.
+- Host result: **1334 / 1353** upstream test cases pass, 4,779,652 / 4,779,732 assertions.
+  The 19 failures are tests that read the Windows production sources or the Java 1.1.8 reference pack
+  (54-gun era), neither of which is in this repository.
+
+## M3 detail (portable part done)
+
+- `src/core/items/ItemCatalog.{h,cpp}` resolves every gun/ammo/attachment in every loaded pack to
+  the three Bedrock item identifiers the behavior pack declares (`tacz:modern_kinetic_gun`,
+  `tacz:ammo`, `tacz:attachment`) plus name key, localized display name, icon path, stack size,
+  creative group and NBT user data.
+- `catalogManifest()` emits the JSON the native layer embeds; `validateItemCatalog()` checks it.
+- `src/tools/catalog_dump` writes the manifest for a pack. Verified on the default pack:
+  **70 guns, 25 ammo, 128 attachments (223 items), 0 warnings, 0 missing icons, 17 hidden**.
+- The behavior/resource pack item definitions and the `item_texture.json` atlas are in
+  `packs/`; `tests/ItemCatalogTests.cpp` asserts the code constants match them.
+- Still to do on the Android side: call `ItemStack::reinit(itemId, 1, 0)` + `setUserData(...)`
+  from `pack::itemUserData` (the upstream `nbt::giveGun`/`giveAttachment` path) for stacks the
+  player obtains through crafting/loot.
+
+## M3 detail — Android item registration (done)
+
+The Android `libminecraftpe.so` has **no** `CreativeItemInitializer` /
+`CraftingItemCatalogMergeResult` / `_addLooseCreativeItem` symbols (verified by byte scan of
+`/tmp/sw/26_62_lib/libminecraftpe.so`: 0 hits), so the Windows port's creative-injection hook
+cannot be reused. Registration is therefore **declarative**:
+
+- `scripts/gen_creative_items.py` reads the catalog produced by `tacz_catalog_dump` and emits
+  one `minecraft:item` definition per non-hidden pack entry:
+  `tacz:gun_<path>`, `tacz:ammo_<path>`, `tacz:attachment_<path>`, each with its own icon
+  (copied into `tacz_rp/textures/items/` and registered in `item_texture.json`), its own
+  `minecraft:display_name` lang key, and `description.menu_category =
+  {"category":"equipment","group":"itemGroup.name.tacz_*"}`.
+  `menu_category.group` is the non-deprecated field — the engine string table says
+  `minecraft:creative_category has been deprecated ... Use description->menu_category->group
+  instead`.
+- The three generic carrier items (`tacz:modern_kinetic_gun`, `tacz:ammo`, `tacz:attachment`)
+  are demoted to `menu_category.category = "none"` so they do not show up next to the 206 real
+  entries. They remain the definitions the native layer materialises a stack from.
+- Result: **206 visible definitions** (70 guns + 25 ammo + 111 attachments), 17 hidden
+  attachments skipped, 15 creative groups, 0 missing icons, 0 missing lang keys.
+- `tests/CreativeItemPackTests.cpp` re-derives the pack from the real default gun pack and
+  checks every definition, icon, lang key and group; the CI `host-tests` job regenerates the
+  pack and fails on any drift.
+
+### Enabling the behavior pack
+
+`LeviLauncher`'s `BundledResourcePackInstaller` copies a mod's
+`resources/minecraft_{behavior,resource}_packs/*` into the game data directory and rewrites
+`global_resource_packs.json` — which only covers **resource** packs. Bedrock has no global
+behavior-pack list (`global_behavior_packs.json` does not exist in 1.26.62), so a behavior
+pack must be referenced by each world's `world_behavior_packs.json`.
+
+**Update path caveat (fixed):** LeviLauncher re-importing a `.levipack` over an existing install
+uses `FileHandler.canReplaceImportedPath`, which only replaces `manifest.json`, the entry `.so`,
+and paths listed in the manifest's `overwrite_files` / `overwrite_folders`. Our manifest declared
+neither, so a re-import updated the `.so` but left the *old* `resources/minecraft_*_packs` tree on
+disk — the game kept loading the previous pack. `manifest.json.in` now declares
+`"overwrite_folders": ["resources"]`, and CI asserts it is present. For a clean install, delete
+`<mods>/TaCZ Bedrock Android/` before importing.
+
+**Second caveat (also fixed):** the *resource* pack carries the item icons
+(`textures/item_texture.json` + `textures/items/*.png`) and the `texts/*.lang`
+entries with the display names. LeviLauncher only adds resources to
+`global_resource_packs.json`; if that list or the world's
+`world_resource_packs.json` does not reference the RP, every generated item
+renders its raw lang key (`item.tacz:gun_timeless50`) with a missing icon.
+`WorldPackActivator` therefore also writes `world_resource_packs.json`, and logs
+the current contents of `global_resource_packs.json` on every load so a missing
+entry is visible in logcat.
+
+`src/android/WorldPackActivator.{h,cpp}` closes that gap: at `enable()` it reads this mod's own
+`resources/minecraft_behavior_packs/*/manifest.json`, then appends `{pack_id, version}` to
+`world_behavior_packs.json` of every world under `<game data>/minecraftWorlds/` (the game data
+directory is recovered exactly as `<mod root>/../..`). It is idempotent, refuses to rewrite a
+file it cannot parse, writes via a sibling temporary + rename, and logs what it did. A user can
+still enable the pack by hand from World Settings → Behavior Packs.
+
+## Ported vs. remaining
+
+The platform-independent TaCZ logic is now fully in `src/core` — `pack` (52 files), `model` (94),
+`lua` (9), `gun` (64) and `config` are file-for-file identical to upstream `TACZ-Bedrock`, plus the
+new `items` catalog. Nothing in M4–M12 has a portable piece that is still missing: aiming, arm poses,
+third-person poses, attachment placement, recoil, ballistics, heat, bolt, refit layout and the
+workbench data model are all header-only modules there already.
+
+What is left for M4–M12 is therefore **one thing: the Android engine bridge** — calling that logic
+from the game. Every milestone needs the same three ingredients, none of which exist yet:
+
+1. a built `libtacz_android.so` that LeviLauncher loads (M2),
+2. signature/offset resolution in `libminecraftpe.so` 1.26.62 (stripped, so no symbols),
+3. the RenderDragon draw path for the view-model and world content.
+
+(1) is done and verified on device: `libtacz_android.so` loads, parses the default pack off the
+launcher's mod-loading thread and reports `70 gun(s), 25 ammo type(s), 128 attachment(s), 3 block(s)`.
+Two on-device issues were hit and fixed along the way — a `dlopen` failure from
+`ANDROID_STL=c++_shared` (fixed by `c++_static`) and a `SIGSEGV` in `pthread_mutex_lock` during
+`PLGetModRegistration` (the registered instance is move-constructed, so loader state must not live
+on the mod object).
+
+The M4 bridge (`src/android/`) is in place: `SignatureScanner` + `ModuleMap` find
+`ClientInstance::update` in `libminecraftpe.so` 1.26.62 by a 40-byte pattern and recover the
+`ClientInstance` vtable from the slot that points at it, then `ClientInstance::hookClientInstanceUpdate`
+installs a `pl::memory::hook` detour and counts ticks.
+
+**Android runtime contract:** LeviLauncher `System.load()`s each mod *before* it calls
+`System.loadLibrary("preloader")`, so a mod with an undefined `pl::memory::hook` dies in `dlopen` with
+`cannot locate symbol "_ZN2pl6memory4hookEPvS1_PS1_NS0_12HookPriorityE"`. `libtacz_android.so`
+therefore carries a `DT_NEEDED` on `libpreloader.so` (via the SONAME-only `tacz_preloader_stub`
+target, the same mechanism the working Android ports use) so the dynamic linker loads the launcher's
+bundled preloader as a dependency and resolves the hook API from it. `TACZ_LINK_PRELOADER=OFF` drops
+that entry and the mod stops loading.
+
+**Load base vs. whole-file mapping:** the process map for `libminecraftpe.so` contains *two* sets of
+mappings — the real load (segments whose `start - fileOffset` all equal the load bias, e.g.
+`0x783b8eb000` on the test device) and a read-only mapping of the whole 342 MB file at a lower address
+(`0x781eac4000`). Taking the lowest mapping as the base (the obvious reading of `/proc/self/maps`)
+resolves `ClientInstance::update` to `0x782863f338`, which is inside the read-only mapping. `xdl` (used by
+GlossHook) only knows linker-loaded objects, so it returns a zeroed `xdl_info_t` and
+`CElf::IsArmArch` dereferences null — the 21:46:11 SIGSEGV. `Module::base()` therefore takes the most
+frequent `start - fileOffset` (executable mappings preferred), and `locatePattern()` translates hits
+found in the read-only mapping through that bias. That read-only copy is also the *pristine* one: SPZR
+hooks `ClientInstance::update` first, so the executable copy no longer matches the prologue signature.
+Co-hooking the same target is safe — `pl::memory::hook` keeps a per-target chain and rebuilds it.
+
+Because (2) and (3) can only be validated on a device, writing that bridge from this sandbox would
+produce code that has never been compiled or run — it would likely not load. The honest sequence is
+M2 first, then one milestone at a time with on-device logcat checks.
+
+
+## M4-M12 status (2026-12-05)
+
+Every milestone is now split into the part that does **not** need the engine and the
+part that does. The first part is written and unit-tested on the host; the second is a
+short, explicit list of engine calls behind `android::EnginePort`.
+
+| M | Portable part (done, host-tested) | Engine part (remaining) |
+|---|---|---|
+| M4 view-model | — | RenderDragon draw: gun geometry + skeleton from `pack/GunAnimations`, ADS FOV |
+| M5 shooting | `gun/GunRuntime` (magazine/chamber, trigger cooldown, fire modes, heat, reload timers, recoil, spread) + `android/GunSession` tick loop | feed `SessionInput` from `pl::input`; implement `EnginePort` |
+| M6 ballistics | `gun/Ballistics` (flight, damage table, headshots, pierce, blocker, water, expiry) + `model/BulletHole` | spawn/sync the projectile entity or draw the tracer |
+| M7 attachments | `gun/Refit` local install/unload with the server's guards; `AttachmentVariants` UI lists; `RefitProtocol` for multiplayer | the refit screen itself |
+| M8 world content | `pack/WorkbenchData`, `gun/WorkbenchCraft`, `model/*` | the three block entities |
+| M9 third person | `model` third-person poses | renderer |
+| M10 multiplayer | `refit::Request/Result`, `SyncedShooterData`, `RecoilMotionPacket` | packet transport |
+| M11 settings | `config/RuntimeConfig` | in-game config UI |
+| M12 sign-off | parity matrix vs. the Windows port | device verification |
+
+`android::EnginePort` is the whole remaining surface for M5/M6:
+
+```cpp
+std::optional<pack::ResourceId> heldGun();      nlohmann::json heldGunNbt();
+void storeHeldGunNbt(nlohmann::json const&);    glm::dvec3 eyePosition(), lookDirection();
+std::uint64_t localPlayerId();                  std::optional<gun::BlockHit> clipBlocks(a, b);
+std::vector<gun::CandidateEntity> entitiesAlong(a, b);
+void spawnProjectile(...), damageEntity(...), spawnHole(...);
+void playSound(id, at), applyRecoil(pitch, yaw), showMessage(text);
+```
+
+Each one is a signature-resolved engine call; the offsets are the same problem the
+existing `ClientInstance::update` hook already solved (and `getRegion` /
+`getLocalPlayer` vtable slots are already located).
+
+**Delivery:** the `.levipack` now bundles the default gun pack
+(`<mod>/data/gunpacks/tacz_default_gun`, 4194 files, 96 MiB raw / 61 MiB compressed),
+so one archive is a complete install. The manifest declares `overwrite_folders` for
+everything it ships, so re-importing replaces the packs instead of leaving stale ones.
+
+## Open technical risks
+
+- **Offsets**: item registry, inventory, renderer, projectile and damage entry points must be found in the
+  26.62 `libminecraftpe.so` by signature scanning. The Addon-Limitless SDK already demonstrates the camera /
+  renderer / player-pose hooks for this exact game build.
+- **Rendering**: first-person gun rendering needs the RenderDragon hook points; the Windows port's D3D12/RTX
+  paths have no Android equivalent and must be re-derived.
+- **Server authority**: the Windows port runs a dedicated server; on Android the authoritative side is the
+  integrated server / a BDS. Multiplayer parity may require a separate BDS mod.
+- **Pack size**: the default gun pack is ~107 MB; bundling it in the `.levipack` is optional and off by default.
+
+## Conventions
+
+- Keep the ported core verbatim; put Android-specific code under `src/android/` (later) and platform shims
+  beside the code they replace.
+- Every hook needs a guarded signature check and a logged failure, never a blind detour.
+- Tests for pure logic stay in `tests/` and run on the host; device-only behaviour is validated by hand and
+  recorded in `docs/`.

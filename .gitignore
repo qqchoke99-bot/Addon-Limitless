@@ -1,0 +1,30 @@
+# Build output
+/build/
+/out/
+*.o
+*.a
+*.so
+*.levipack
+
+# Large / fetched inputs (see scripts/fetch_gunpack.sh)
+/packs/gunpacks/
+/_reference/
+
+# Reference checkouts used only during development
+/TACZ-Bedrock/
+/apex/
+/ll-android/
+/template/
+/tacz-lean/
+/spr/
+/preloader/
+/super-winner/
+/AL-SDK/
+/google_drive/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.user
+.vs/
+.idea/

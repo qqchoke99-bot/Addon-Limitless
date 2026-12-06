@@ -1,0 +1,24 @@
+{
+  "format_version": "1.21.80",
+  "minecraft:item": {
+    "description": {
+      "identifier": "tacz:gun_spr15hb",
+      "menu_category": {
+        "category": "equipment",
+        "group": "itemGroup.name.tacz_dmr"
+      }
+    },
+    "components": {
+      "minecraft:max_stack_size": 1,
+      "minecraft:allow_off_hand": true,
+      "minecraft:icon": {
+        "textures": {
+          "default": "tacz_gun_spr15hb"
+        }
+      },
+      "minecraft:display_name": {
+        "value": "SPR-15 HB \"Sagittarius\""
+      }
+    }
+  }
+}

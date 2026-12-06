@@ -1,0 +1,239 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master, "arena/*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  NDK_VERSION: "r29"
+
+permissions:
+  contents: write
+
+jobs:
+  host-tests:
+    name: Host unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build git
+
+      - name: Fetch gun packs
+        run: |
+          sh scripts/fetch_gunpack.sh
+          sh scripts/fetch_reference_packs.sh
+
+      - name: Configure
+        run: cmake -S . -B build/host -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build/host --target tacz_host_tests tacz_catalog_dump -j2
+
+      - name: Test
+        run: ctest --test-dir build/host --output-on-failure
+
+      - name: Regenerate creative item definitions
+        run: |
+          build/host/tacz_catalog_dump \
+            --pack packs/gunpacks/tacz_default_gun \
+            --locale en_us \
+            --out build/host/tacz_item_catalog.json
+          python3 scripts/gen_creative_items.py \
+            --catalog build/host/tacz_item_catalog.json --write
+          git --no-pager diff --stat -- packs
+          test -z "$(git status --porcelain -- packs)"
+
+  gunpack:
+    name: Publish the default gun pack
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the default gun pack
+        run: sh scripts/fetch_gunpack.sh
+
+      - name: Zip it
+        run: |
+          cd packs/gunpacks
+          zip -q -r "$GITHUB_WORKSPACE/tacz_default_gun.zip" tacz_default_gun
+          ls -lh "$GITHUB_WORKSPACE/tacz_default_gun.zip"
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: gunpack
+          name: "TaCZ default gun pack (Bedrock 1.2.0)"
+          prerelease: true
+          make_latest: false
+          files: tacz_default_gun.zip
+
+  addon-packs:
+    name: Bedrock behavior/resource packs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the default gun pack
+        run: sh scripts/fetch_gunpack.sh
+
+      - name: Sync pack item names into the resource pack
+        run: |
+          chmod +x scripts/gen_pack_lang.py
+          python3 scripts/gen_pack_lang.py \
+            --pack-lang packs/gunpacks/tacz_default_gun/assets/tacz/lang \
+            --rp-texts packs/resource_packs/tacz_rp/texts \
+            --write
+          git --no-pager diff --stat -- packs/resource_packs/tacz_rp/texts
+
+      - name: Package the packs
+        run: |
+          chmod +x scripts/package_addon_packs.py
+          python3 scripts/package_addon_packs.py --out build/addon_packs
+          ls -lh build/addon_packs
+
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: addon-packs
+          name: "TaCZ Bedrock behavior + resource packs"
+          prerelease: true
+          make_latest: false
+          body: |
+            `tacz_bp` (items/blocks/entities) and `tacz_rp` (icons, models, sounds,
+            UI, languages) for Minecraft Bedrock 1.26.62. Import `tacz_bedrock.mcaddon`
+            (both) or the two `.mcpack` files into LeviLauncher, then enable them for the
+            world. The behavior pack depends on the resource pack.
+          # tacz_bedrock.mcaddon (both packs in one file) is built by the same
+          # step, so publish it alongside the two .mcpack files.
+          files: |
+            build/addon_packs/*.mcpack
+            build/addon_packs/*.mcaddon
+
+  android-mod:
+    name: Android preload-native mod
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up NDK r29
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+
+      - name: Fetch default gun pack
+        run: sh scripts/fetch_gunpack.sh
+
+      - name: Build the host catalog tool
+        run: |
+          cmake -S . -B build/catalog -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/catalog --target tacz_catalog_dump -j2
+          build/catalog/tacz_catalog_dump \
+            --pack packs/gunpacks/tacz_default_gun \
+            --locale en_us \
+            --out build/catalog/tacz_item_catalog.json
+
+      - name: Configure
+        run: |
+          cmake -S . -B build/android -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-28 \
+            -DANDROID_STL=c++_static \
+            -DTACZ_CATALOG_JSON=$PWD/build/catalog/tacz_item_catalog.json
+
+      - name: Build and package
+        run: cmake --build build/android --target tacz_package -j2
+
+      - name: Verify the mod is self-contained
+        run: |
+          NDK="${{ steps.ndk.outputs.ndk-path }}"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SO="$(find build/android -name 'libtacz_android.so' | head -n 1)"
+          echo "so: $SO"
+          "$BIN/llvm-readelf" -d "$SO" | grep -E "NEEDED|SONAME" || true
+          if "$BIN/llvm-readelf" -d "$SO" | grep -q "libc++_shared.so"; then
+            echo "FAIL: libtacz_android.so still depends on libc++_shared.so"
+            exit 1
+          fi
+          # LeviLauncher dlopen()s the mod before it loads the preloader, so the
+          # undefined pl::memory::hook only resolves if libpreloader.so is a
+          # DT_NEEDED of this .so.
+          if ! "$BIN/llvm-readelf" -d "$SO" | grep -q "libpreloader.so"; then
+            echo "FAIL: libtacz_android.so has no DT_NEEDED on libpreloader.so"
+            exit 1
+          fi
+          if ! "$BIN/llvm-readelf" --dyn-syms "$SO" \
+              | grep -q "_ZN2pl6memory4hookEPvS1_PS1_NS0_12HookPriorityE"; then
+            echo "FAIL: pl::memory::hook is not referenced by libtacz_android.so"
+            exit 1
+          fi
+          echo "--- undefined symbols (demangled):"
+          "$BIN/llvm-nm" -D --undefined-only -C "$SO" || true
+          if "$BIN/llvm-nm" -D --undefined-only -C "$SO" | grep -q "std::"; then
+            echo "FAIL: libtacz_android.so has unresolved std:: symbols"
+            exit 1
+          fi
+          echo "OK: no libc++_shared dependency, no unresolved std:: symbols"
+
+      - name: Verify the levipack bundles the behavior/resource packs
+        run: |
+          PACK="$(find build/android -name '*.levipack' | head -n 1)"
+          echo "pack: $PACK"
+          unzip -l "$PACK" | grep -E "resources/minecraft_(behavior|resource)_packs/" | awk '{print $4}' \
+            | cut -d/ -f1-3 | sort -u
+          for want in \
+            "tacz_android/resources/minecraft_behavior_packs/tacz_bp/manifest.json" \
+            "tacz_android/resources/minecraft_resource_packs/tacz_rp/manifest.json"; do
+            unzip -l "$PACK" | grep -q "$want" || { echo "FAIL: $want missing from $PACK"; exit 1; }
+          done
+          # Re-importing a levipack over an existing install only replaces files the
+          # manifest lists in overwrite_files/overwrite_folders (plus manifest.json
+          # and the entry .so). Without this the bundled behavior/resource packs
+          # stay stale on disk and the game keeps loading the old items.
+          if ! unzip -p "$PACK" tacz_android/manifest.json \
+              | grep -q '"overwrite_folders"'; then
+            echo "FAIL: manifest.json declares no overwrite_folders; bundled packs will go stale"
+            exit 1
+          fi
+          # The levipack must be a complete install: the default gun pack ships inside
+          # it, otherwise the mod has no guns to register on a fresh device.
+          if ! unzip -l "$PACK" | grep -q "tacz_android/data/gunpacks/tacz_default_gun/gunpack.meta.json"; then
+            echo "FAIL: the default gun pack is not bundled in $PACK"
+            exit 1
+          fi
+          GUNPACK_FILES=$(unzip -l "$PACK" | grep -c "tacz_android/data/gunpacks/")
+          echo "bundled gun pack files: $GUNPACK_FILES"
+          [ "$GUNPACK_FILES" -gt 4000 ] || { echo "FAIL: gun pack looks truncated"; exit 1; }
+          # LeviLauncher's isValidZipModPackage requires exactly one .so.
+          SOS=$(unzip -l "$PACK" | grep -c "\.so$")
+          echo "shared objects in pack: $SOS"
+          [ "$SOS" = "1" ] || { echo "FAIL: expected exactly one .so"; exit 1; }
+          echo "OK: packs bundled, exactly one .so"
+
+      - name: Upload .levipack
+        uses: actions/upload-artifact@v4
+        with:
+          name: tacz-android-levipack
+          path: build/android/*.levipack
+          if-no-files-found: error
+
+      - name: Publish preview release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-preview
+          name: "Android levipack preview"
+          prerelease: true
+          make_latest: false
+          body: |
+            Prebuilt `tacz_android` levipack for Minecraft Bedrock 1.26.62 (arm64-v8a),
+            produced by CI from the current commit.
+          files: build/android/*.levipack

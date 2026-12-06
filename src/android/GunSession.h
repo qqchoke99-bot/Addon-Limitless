@@ -1,0 +1,98 @@
+// Glue between the per-tick engine hook and the platform-independent gun runtime.
+//
+// `ClientInstance::update` fires every client tick. The session keeps one
+// `GunRuntime` for the local player, feeds it the trigger state and steps every live
+// projectile, and reports what happened through the logger. The parts that need real
+// engine data — the held item, the player's eye position and look vector, spawning an
+// entity, playing a sound, applying camera recoil — are behind `EnginePort`, so the
+// tick loop itself is host-testable and the remaining work is a small, explicit list
+// of engine calls rather than an unknown.
+
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <glm/glm.hpp>
+
+#include "android/SessionInput.h"
+#include "gun/Ballistics.h"
+#include "gun/GunRuntime.h"
+#include "pack/GunPackLoader.h"
+
+namespace tacz::android {
+
+// Everything the session needs from the engine. Implemented on device by
+// `AndroidEnginePort`; a test implementation poses as a player.
+class EnginePort {
+public:
+    virtual ~EnginePort() = default;
+
+    // The gun in the player's main hand, resolved to a pack entry. Nullopt when the
+    // held item is not a TaCZ gun.
+    virtual std::optional<tacz::pack::ResourceId> heldGun() = 0;
+    // The held gun's NBT (ammo, heat, attachments); may be empty.
+    virtual nlohmann::json heldGunNbt() = 0;
+    virtual void storeHeldGunNbt(nlohmann::json const& nbt) = 0;
+
+    virtual glm::dvec3 eyePosition() = 0;
+    virtual glm::dvec3 lookDirection() = 0;
+    virtual std::uint64_t localPlayerId() = 0;
+    // Block ray trace between two points; nullopt when the segment is clear.
+    virtual std::optional<gun::BlockHit> clipBlocks(glm::dvec3 from, glm::dvec3 to) = 0;
+    // Entities whose scan boxes overlap the segment.
+    virtual std::vector<gun::CandidateEntity> entitiesAlong(glm::dvec3 from, glm::dvec3 to) = 0;
+
+    virtual void spawnProjectile(gun::ProjectileSpec const& spec, std::uint64_t owner) = 0;
+    virtual void damageEntity(gun::EntityHit const& hit, std::uint64_t owner) = 0;
+    virtual void spawnHole(gun::BlockHit const& hit) = 0;
+    virtual void playSound(std::string const& id, glm::dvec3 at) = 0;
+    virtual void applyRecoil(float pitch, float yaw) = 0;
+    virtual void showMessage(std::string const& text) = 0;
+};
+
+// What one tick did; logged at most once per second.
+struct TickReport {
+    bool  fired = false;
+    int   projectilesSpawned = 0;
+    int   entityHits = 0;
+    int   blockHits = 0;
+    int   expired = 0;
+    bool  startedReload = false;
+    bool  finishedReload = false;
+    std::string note;
+};
+
+class GunSession {
+public:
+    GunSession(EnginePort& port, tacz::pack::GunPackRegistry const& packs);
+
+    // One client tick. Input is polled from the port by the caller and passed in.
+    TickReport tick(std::int64_t nowMs, SessionInput const& input);
+
+    [[nodiscard]] gun::GunRuntime const* runtime() const { return runtime_.get(); }
+    [[nodiscard]] std::size_t liveProjectiles() const { return projectiles_.size(); }
+
+    // Debug/diagnostic line for the log; cheap enough to call once per tick.
+    [[nodiscard]] std::string statusLine() const;
+
+private:
+    bool bindHeldGun(tacz::pack::ResourceId const& id, nlohmann::json const& nbt, TickReport& report);
+    void stepProjectiles(TickReport& report);
+
+    EnginePort&                       port_;
+    tacz::pack::GunPackRegistry const& packs_;
+    std::unique_ptr<gun::GunRuntime>  runtime_;
+    std::optional<tacz::pack::ResourceId> boundGun_;
+    std::vector<gun::BallisticProjectile> projectiles_;
+    std::uint64_t                     shotCounter_ = 0;
+    bool                              aiming_      = false;
+    // The magazine value written to the item last tick, so reading it back is not
+    // mistaken for the game changing the gun.
+    std::optional<int>                lastStoredMagazine_;
+};
+
+} // namespace tacz::android

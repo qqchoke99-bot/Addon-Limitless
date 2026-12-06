@@ -1,0 +1,24 @@
+{
+  "format_version": "1.21.80",
+  "minecraft:item": {
+    "description": {
+      "identifier": "tacz:gun_ump45",
+      "menu_category": {
+        "category": "equipment",
+        "group": "itemGroup.name.tacz_smg"
+      }
+    },
+    "components": {
+      "minecraft:max_stack_size": 1,
+      "minecraft:allow_off_hand": true,
+      "minecraft:icon": {
+        "textures": {
+          "default": "tacz_gun_ump45"
+        }
+      },
+      "minecraft:display_name": {
+        "value": "UMP45 SMG"
+      }
+    }
+  }
+}
