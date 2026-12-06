@@ -8,6 +8,7 @@
 #include <cstring>
 #include <vector>
 
+#include "android/GunTick.h"
 #include "android/SignatureScanner.h"
 
 namespace tacz::android {
@@ -15,6 +16,8 @@ namespace {
 
 std::atomic<std::uint64_t> sTicks{0};
 void const*                sLastClientInstance = nullptr;
+std::atomic<bool>          sSessionAttached{false};
+std::uintptr_t             sUpdateAddress     = 0;
 void (*sOriginalUpdate)(void*, bool, bool)     = nullptr;
 
 void clientInstanceUpdateDetour(void* self, bool first, bool second) {
@@ -28,6 +31,14 @@ void clientInstanceUpdateDetour(void* self, bool first, bool second) {
     }
     if (sOriginalUpdate != nullptr) {
         sOriginalUpdate(self, first, second);
+    }
+
+    // Drive the gun session from the same tick the game uses, and *after* the game has
+    // updated, so the player position/rotation it reads are this tick's. The session
+    // never throws into the game: it is initialised once the pack registry exists, and
+    // until then this call is a no-op.
+    if (sSessionAttached.load(std::memory_order_acquire)) {
+        onClientTick(self);
     }
 }
 
@@ -116,6 +127,7 @@ bool hookClientInstanceUpdate(ClientInstanceOffsets const& offsets, pl::log::Log
         logger.error("ClientInstance::update unresolved: {}", offsets.error);
         return false;
     }
+    sUpdateAddress     = offsets.update;
     auto const target = reinterpret_cast<pl::memory::FuncPtr>(offsets.update);
     auto const detour = reinterpret_cast<pl::memory::FuncPtr>(&clientInstanceUpdateDetour);
     auto const result = pl::memory::hook(
@@ -137,6 +149,19 @@ std::uint64_t clientInstanceTickCount() noexcept {
 
 void const* lastClientInstance() noexcept {
     return sLastClientInstance;
+}
+
+std::uintptr_t clientUpdateAddress() noexcept {
+    return sUpdateAddress;
+}
+
+void attachGunSession(pl::log::Logger& logger, tacz::pack::GunPackRegistry const& packs) {
+    initializeGunTick(logger, packs);
+    sSessionAttached.store(true, std::memory_order_release);
+}
+
+void detachGunSession() noexcept {
+    sSessionAttached.store(false, std::memory_order_release);
 }
 
 } // namespace tacz::android

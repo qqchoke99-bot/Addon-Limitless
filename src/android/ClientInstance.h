@@ -25,6 +25,8 @@
 
 #include <pl/Logger.hpp>
 
+#include "pack/GunPackLoader.h"
+
 #include "android/ClientInstanceSignature.h"
 #include "android/ModuleMap.h"
 
@@ -69,5 +71,17 @@ bool hookClientInstanceUpdate(ClientInstanceOffsets const& offsets,
 
 // The ClientInstance* seen on the most recent tick, for later milestones.
 [[nodiscard]] void const* lastClientInstance() noexcept;
+
+// The absolute address of `ClientInstance::update` the bridge resolved, so later
+// milestones reuse the same verified anchor instead of re-scanning the image.
+[[nodiscard]] std::uintptr_t clientUpdateAddress() noexcept;
+
+// Starts driving the gun session from the update detour. Called once the pack registry
+// has been published; until then the tick hook deliberately does nothing, so a missing
+// or still-loading pack cannot fault the game thread. Does not throw.
+void attachGunSession(pl::log::Logger& logger, tacz::pack::GunPackRegistry const& packs);
+
+// Stops driving the session (disable/unload). The detour itself stays installed.
+void detachGunSession() noexcept;
 
 } // namespace tacz::android

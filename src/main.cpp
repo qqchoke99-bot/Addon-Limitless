@@ -17,7 +17,11 @@
 #include <vector>
 
 #include "android/Bridge.h"
+#include "android/ClientInstance.h"
+#include "android/GunTick.h"
+#include "android/ModSettings.h"
 #include "android/WorldPackActivator.h"
+#include "config/RuntimeConfig.h"
 #include "core/pack/GunPackLoader.h"
 
 namespace {
@@ -134,8 +138,18 @@ void runPackLoad(pl::log::Logger& logger, std::vector<fs::path> paths, fs::path 
     }
 
     auto& state = packLoadState();
-    std::lock_guard lock(state.mutex);
-    state.registry = std::move(registry);
+    {
+        std::lock_guard lock(state.mutex);
+        state.registry = std::move(registry);
+    }
+
+    // The gun session only needs the registry; the engine call table inside it stays
+    // empty until each entry point is verified, which degrades to "the gun fires and
+    // counts rounds, but nothing spawns yet" rather than a crash.
+    if (auto const* published = state.registry.get(); published != nullptr) {
+        tacz::android::attachGunSession(logger, *published);
+        logger.info("TaCZ: gun session attached to the client tick");
+    }
 }
 
 } // namespace
@@ -151,6 +165,18 @@ public:
         auto& logger = context.logger();
         logger.info("TaCZ Android {}: enable (mod dir {})", TACZ_MOD_VERSION,
                     context.modRootPath().string());
+
+        // The client config is what the session and the HUD read; it lives next to the
+        // mod so a re-import of the .levipack keeps the player's settings.
+        auto const configDir = context.modRootPath() / "config";
+        tacz::config::initializeServer(configDir);
+        tacz::config::initializeClient(configDir);
+        // M11 on Android: the launcher's own Mod Menu is the settings UI, so nothing has
+        // to be drawn by the mod.
+        tacz::android::registerModMenu(logger);
+        // Input sources are registered here, on the launcher thread; the session joins
+        // them once the pack scan publishes the registry.
+        tacz::android::registerGunInput(logger);
 
         // FolderPack slurps every file of the pack into memory (the 107 MB default
         // pack is ~4200 files) and then parses ~1000 JSON documents. That takes
@@ -185,6 +211,7 @@ public:
 
     bool disable(pl::mod::ModContext& context) {
         context.logger().info("TaCZ Android: disable");
+        tacz::android::detachGunSession();
         auto& state = packLoadState();
         state.joinStartedLoader();
         state.joinBridge();
@@ -196,6 +223,7 @@ public:
 
     bool unload(pl::mod::ModContext& context) {
         context.logger().info("TaCZ Android: unload");
+        tacz::android::detachGunSession();
         auto& state = packLoadState();
         state.joinStartedLoader();
         state.joinBridge();

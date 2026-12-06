@@ -194,7 +194,16 @@ if(TACZ_BUILD_TESTS)
     target_sources(tacz_host_tests PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SignatureScanner.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ModuleMap.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/GunSession.cpp")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/GunSession.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/EnginePorts.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SettingsValues.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SessionInput.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/AndroidEnginePort.cpp")
+    # `pl::log::Logger` is header-only, but it needs `__android_log_print`; the host
+    # stand-ins live in tests/pl (see tests/pl_stub.cpp).
+    target_compile_definitions(tacz_host_tests PRIVATE TACZ_HOST_PL_STUB=1)
+    target_include_directories(tacz_host_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/pl")
     target_include_directories(tacz_host_tests PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/src")
     add_test(NAME tacz_host_tests COMMAND tacz_host_tests)
@@ -239,7 +248,14 @@ if(TACZ_BUILD_MOD)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ModuleMap.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SignatureScanner.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/WorldPackActivator.cpp"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/GunSession.cpp")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/GunSession.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/EnginePorts.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/AndroidEnginePort.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/GunTick.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/GunButtons.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ModSettings.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SettingsValues.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SessionInput.cpp")
     target_link_libraries(${TACZ_MOD_LIBRARY} PRIVATE tacz_core)
     target_include_directories(${TACZ_MOD_LIBRARY} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/src"

@@ -11,6 +11,8 @@
 
 #include <pl/Logger.hpp>
 
+#include "android/ModuleMap.h"
+
 namespace tacz::android {
 
 struct BridgeReport {
@@ -27,5 +29,9 @@ struct BridgeReport {
 [[nodiscard]] BridgeReport initializeBridge(pl::log::Logger& logger);
 
 [[nodiscard]] BridgeReport const& bridgeReport() noexcept;
+
+// The parsed `libminecraftpe.so` mappings, or nullptr before initializeBridge() has run
+// (or when the module was never found). Read-only; valid for the process lifetime.
+[[nodiscard]] Module const* gameModule();
 
 } // namespace tacz::android

@@ -21,12 +21,18 @@ std::atomic<bool> sInitialized{false};
 // mods, but do not depend on that ordering: wait for it to appear. A read-only
 // whole-file mapping shows up first, so also require the real (executable)
 // load before resolving anything.
+// Parsed once and kept alive: later milestones (`EnginePorts`, camera work) need the
+// same mappings, and re-reading /proc/self/maps for every lookup would be wasteful and
+// racy. `sModule` points into `sModules`, so it stays valid for the process.
+std::vector<Module> sModules;
+Module const*       sModule = nullptr;
+
 Module const* findGameModule() {
-    static std::vector<Module> modules;
-    modules = parseMaps(readProcSelfMaps());
+    sModules = parseMaps(readProcSelfMaps());
     for (auto const* name : {"libminecraftpe.so", "libminecraftpe"}) {
-        if (Module const* module = findModule(modules, name)) {
+        if (Module const* module = findModule(sModules, name)) {
             if (module->hasExecutableMapping()) {
+                sModule = module;
                 return module;
             }
         }
@@ -85,6 +91,10 @@ BridgeReport initializeBridge(pl::log::Logger& logger) {
         sReport.error = "hook failed";
     }
     return sReport;
+}
+
+Module const* gameModule() {
+    return sModule;
 }
 
 BridgeReport const& bridgeReport() noexcept {

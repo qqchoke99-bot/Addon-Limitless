@@ -29,11 +29,13 @@ struct TriggerState {
     bool   triggerHeld = false;
     bool   aimHeld     = false;
     bool   reloadEdge  = false;
+    bool   fireSelectEdge = false;
 
     void setTrigger(bool held) { triggerHeld = held; }
     void setAim(bool held) { aimHeld = held; }
     // Call once per press; the edge is consumed by the next tick.
     void pressReload() { reloadEdge = true; }
+    void pressFireSelect() { fireSelectEdge = true; }
 
     // Consumes the reload edge.
     [[nodiscard]] bool takeReload() {
@@ -41,6 +43,20 @@ struct TriggerState {
         reloadEdge = false;
         return value;
     }
+
+    [[nodiscard]] bool takeFireSelect() {
+        bool value = fireSelectEdge;
+        fireSelectEdge = false;
+        return value;
+    }
 };
+
+// Process-wide input state.
+//
+// The touch/key callbacks (`pl::input`) and the on-screen buttons
+// (`pl::modmenu`) both write here; the client tick reads it. It is one object rather
+// than one per source so pressing the fire button and later re-binding a key can never
+// disagree about whether the trigger is held.
+[[nodiscard]] TriggerState& liveInput();
 
 } // namespace tacz::android
