@@ -195,6 +195,8 @@ if(TACZ_BUILD_TESTS)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SignatureScanner.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ModuleMap.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/GunSession.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/GunTick.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/android/ClientInstance.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/EnginePorts.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SettingsValues.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/android/SessionInput.cpp"

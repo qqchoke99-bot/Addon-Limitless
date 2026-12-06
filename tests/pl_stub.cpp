@@ -23,3 +23,14 @@ void registerTouchCallback(TouchCallback callback) { sTouch = std::move(callback
 void registerKeyCallback(KeyCallback callback) { sKey = std::move(callback); }
 
 } // namespace pl::input
+
+#include <pl/memory/Hook.hpp>
+namespace pl::memory {
+namespace { FuncPtr sDetour = nullptr; }
+int hook(FuncPtr target, FuncPtr detour, FuncPtr* original, HookPriority) {
+    sDetour = detour;
+    *original = target;
+    return 0;
+}
+namespace test { FuncPtr installedDetour() { return sDetour; } }
+}

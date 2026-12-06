@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <random>
@@ -35,6 +36,7 @@
 #include "gun/InstalledAttachments.h"
 #include "gun/RecoilPush.h"
 #include "gun/Reload.h"
+#include "gun/ReloadFeedPlan.h"
 #include "gun/ShootRules.h"
 #include "gun/ShootTiming.h"
 #include "pack/GunData.h"
@@ -120,7 +122,11 @@ public:
     void cancelReload();
     // Advances self-buffered timers (heat cooling, reload countdown). Returns true when the
     // reload finished this tick.
-    bool tick(int64_t nowMs, bool inWater = false);
+    // A feed callback returns the state it has already committed atomically to
+    // the same gun and reserve inventory. Missing/failed callback leaves ammo
+    // unchanged: never fabricate a reload while the engine bridge is unavailable.
+    using CommitReloadFeed = std::function<std::optional<GunAmmo>(ReloadFeedRequest const&)>;
+    bool tick(int64_t nowMs, bool inWater = false, CommitReloadFeed const& commitFeed = {});
 
     // The trigger. `direction` is the shooter's look vector; spread is applied here.
     ShotEvent tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,

@@ -108,9 +108,33 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
         report.startedReload = runtime.startReload(nowMs);
         if (!report.startedReload) report.note = "reload refused";
     }
-    if (runtime.tick(nowMs, input.inWater)) {
+    bool feedAttempted = false;
+    bool feedRejected = false;
+    auto const reloadFinished = runtime.tick(nowMs, input.inWater, [&](gun::ReloadFeedRequest const& request) {
+        feedAttempted = true;
+        auto result = port_.commitReloadFeed(request);
+        feedRejected = !result || result->magazine < 0 || result->magazine > request.capacity;
+        return result;
+    });
+    if (feedRejected) {
+        // The selected stack or inventory may have changed. Do not shoot or write
+        // our earlier NBT snapshot back over the authoritative state; force a
+        // fresh binding next tick instead.
+        runtime_.reset(); boundGun_.reset(); boundSlot_.reset(); lastStoredState_.reset();
+        burstRemaining_ = 0; lastShotSucceeded_ = false;
+        report.note = "reload transaction unavailable or rejected";
+        stepProjectiles(report);
+        return report;
+    }
+    if (feedAttempted) {
+        // The transaction may have updated other metadata; never merge against
+        // the snapshot taken before it committed.
+        nbt = port_.heldGunNbt();
+        if (!nbt.is_object()) nbt = nlohmann::json::object();
+    }
+    if (reloadFinished) {
         report.finishedReload = true;
-        port_.showMessage("Reloaded");
+        port_.showMessage("Reload complete");
     }
 
     if (input.fireSelect && !burstRemaining_) {
@@ -121,7 +145,7 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
     }
 
     // Auto reload is opt-in and starts on release when the gun is actually empty.
-    // Inventory/reserve handling still needs a real engine bridge.
+    // The engine must still implement atomic reserve/held-stack transactions.
     auto const bolt = runtime.data().bolt.value_or(tacz::pack::Bolt::OpenBolt);
     if (input.autoReload && !burstRemaining_ && !triggerActive &&
         gun::availableRounds(bolt, runtime.ammo()) < 1 && !report.startedReload) {

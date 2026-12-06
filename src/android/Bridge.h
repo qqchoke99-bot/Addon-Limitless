@@ -25,10 +25,10 @@ struct BridgeReport {
     std::string    error;
 };
 
-// Safe to call more than once; only the first call does work.
+// Serialized and idempotent after success; a failed attempt may be retried.
 [[nodiscard]] BridgeReport initializeBridge(pl::log::Logger& logger);
 
-[[nodiscard]] BridgeReport const& bridgeReport() noexcept;
+[[nodiscard]] BridgeReport bridgeReport();
 
 // The parsed `libminecraftpe.so` mappings, or nullptr before initializeBridge() has run
 // (or when the module was never found). Read-only; valid for the process lifetime.

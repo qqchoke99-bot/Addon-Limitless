@@ -28,6 +28,17 @@ inline constexpr std::size_t kClientCandidateSlot31 = 31;
 [[nodiscard]] std::vector<ClientVtableCandidate> probeClientVtables(
     MemoryView const& memory, std::uintptr_t updateAddress);
 
+struct PlayerVtableCandidate {
+    std::uintptr_t addressPoint = 0;
+    std::uintptr_t typeinfo = 0;
+    std::uintptr_t carriedItem = 0;
+};
+inline constexpr std::size_t kPlayerCarriedItemSlot = 78;
+// Relocated primary vtable with RTTI name 11LocalPlayer and signature-anchored
+// slot 78. Diagnostic only: does not validate a live receiver or call a method.
+[[nodiscard]] std::vector<PlayerVtableCandidate> probePlayerVtables(
+    MemoryView const& memory, std::uintptr_t carriedItemAddress);
+
 // Require a unique independently scanned signature for each function and exact
 // agreement with the RTTI-anchored primary table.
 [[nodiscard]] bool clientAccessorAnchorsAgree(ClientVtableCandidate const& candidate,

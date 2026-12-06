@@ -16,6 +16,7 @@
 namespace tacz::android {
 
 struct GunTickReport {
+    bool initialized = false; // session owns references to a live registry
     bool active = false;      // a gun was held and the session ran
     bool fired = false;
     int  projectiles = 0;
@@ -34,10 +35,14 @@ void registerGunInput(pl::log::Logger& logger);
 // than once; the session is only built the first time.
 void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry const& packs);
 
+// Stops and destroys the session and port under the tick lock. The caller must
+// prevent new initialization and wait for the loader before destroying `packs`.
+void shutdownGunTick();
+
 // Called from the ClientInstance::update detour. `clientInstance` is the pointer the hook
 // received; it is stored for the engine port.
 void onClientTick(void* clientInstance);
 
-[[nodiscard]] GunTickReport const& gunTickReport();
+[[nodiscard]] GunTickReport gunTickReport();
 
 } // namespace tacz::android

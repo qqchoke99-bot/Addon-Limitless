@@ -161,7 +161,7 @@ void GunRuntime::cancelReload() {
     held_->reloadEndsMs = -1;
 }
 
-bool GunRuntime::tick(int64_t nowMs, bool inWater) {
+bool GunRuntime::tick(int64_t nowMs, bool inWater, CommitReloadFeed const& commitFeed) {
     if (!held_) return false;
     auto& held = *held_;
     auto& data = *held.data;
@@ -190,15 +190,15 @@ bool GunRuntime::tick(int64_t nowMs, bool inWater) {
             break;
         }
         // Both pack times are measured from reload start, not consecutive phase
-        // durations. The default TACZ logic feeds at the first boundary and keeps
-        // the gun locked until the cooldown boundary. Reserve inventory is not yet
-        // wired: this host model still assumes the full requested amount is available.
+        // durations. Never invent rounds when an authoritative transaction is absent.
         bool const empty = isReloadingEmpty(held.reload.type);
         auto const bolt = data.bolt.value_or(pack::Bolt::OpenBolt);
-        held.ammo.magazine = magazineCapacity();
-        if (empty && bolt != pack::Bolt::OpenBolt && held.ammo.magazine > 0) {
-            --held.ammo.magazine;
-            held.ammo.barrel = true;
+        if (commitFeed) {
+            ReloadFeedRequest request{held.identity, held.ammo, magazineCapacity(), bolt,
+                data.reload.type.value_or(pack::FeedType::Magazine), empty, data.reload.infinite};
+            auto committed = commitFeed(request);
+            if (committed && committed->magazine >= 0 && committed->magazine <= request.capacity)
+                held.ammo = *committed;
         }
         float feed = empty ? data.reload.feed.empty : data.reload.feed.tactical;
         float finish = empty ? data.reload.cooldown.empty : data.reload.cooldown.tactical;

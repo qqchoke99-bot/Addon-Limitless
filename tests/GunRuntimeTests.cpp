@@ -52,6 +52,11 @@ struct Fixture {
     }
 };
 
+std::optional<tacz::gun::GunAmmo> fullSupply(tacz::gun::ReloadFeedRequest const& request) {
+    auto plan = tacz::gun::planReloadFeed(request, std::numeric_limits<int>::max());
+    return plan ? std::optional{plan->after} : std::nullopt;
+}
+
 PlayerGunContext triggerAt(int64_t nowMs) {
     PlayerGunContext context;
     context.nowMs = nowMs;
@@ -149,7 +154,7 @@ TEST_CASE("Reloading refills the magazine after the pack's reload time") {
     REQUIRE(feedMs < emptyMs);
     CHECK_FALSE(runtime.tick(now + feedMs - 1));
     CHECK(runtime.ammo().magazine == 0);
-    CHECK_FALSE(runtime.tick(now + feedMs));
+    CHECK_FALSE(runtime.tick(now + feedMs, false, fullSupply));
     CHECK(runtime.ammo().magazine == data.ammoAmount - 1);
     CHECK(runtime.ammo().barrel);
     CHECK_FALSE(runtime.tick(now + emptyMs - 1));
@@ -244,7 +249,7 @@ TEST_CASE("An extended magazine raises the capacity") {
     REQUIRE(runtime.startReload(now));
     auto const& data = fixture.gun("ak47").data;
     auto const total = static_cast<int64_t>(data.reload.cooldown.empty * 1000.f);
-    runtime.tick(now + total);
+    runtime.tick(now + total, false, fullSupply);
     CHECK(runtime.ammo().magazine == (*mags)[0] - 1);
     CHECK(runtime.ammo().magazine > base);
 }
@@ -263,7 +268,7 @@ TEST_CASE("An overheated gun refuses to fire") {
         if (!event.fired) {
             if (runtime.ammo().magazine == 0) {
                 runtime.startReload(now);
-                runtime.tick(now + 60'000);
+                runtime.tick(now + 60'000, false, fullSupply);
                 now += 60'001;
                 continue;
             }
@@ -309,7 +314,7 @@ TEST_CASE("reload feeds at its first boundary and preserves a tactical chamber")
     REQUIRE(runtime.startReload(0));
     CHECK_FALSE(runtime.tick(999));
     CHECK(runtime.ammo().magazine == 2);
-    CHECK_FALSE(runtime.tick(1000));
+    CHECK_FALSE(runtime.tick(1000, false, fullSupply));
     CHECK(runtime.ammo().magazine == data.ammoAmount);
     CHECK(runtime.ammo().barrel);
     CHECK_FALSE(runtime.tick(1999));
@@ -327,7 +332,7 @@ TEST_CASE("an open-bolt empty reload does not invent a chambered round") {
     REQUIRE(runtime.restoreState({{"magazine", 0}, {"chambered", false}}));
     REQUIRE(runtime.startReload(0));
     CHECK_FALSE(runtime.tick(999));
-    CHECK(runtime.tick(1000));
+    CHECK(runtime.tick(1000, false, fullSupply));
     CHECK(runtime.ammo().magazine == data.ammoAmount);
     CHECK_FALSE(runtime.ammo().barrel);
 }
@@ -425,9 +430,22 @@ TEST_CASE("infinite reserve does not disable the reload action") {
     GunRuntime runtime(data, tacz::gun::identityFor(entry.id));
     REQUIRE(runtime.restoreState({{"magazine", 0}, {"chambered", false}}));
     REQUIRE(runtime.startReload(0));
-    CHECK(runtime.tick(60000));
+    CHECK(runtime.tick(60000, false, fullSupply));
     CHECK(runtime.ammo().magazine == data.ammoAmount - 1);
     CHECK(runtime.ammo().barrel);
+}
+
+TEST_CASE("reload without an authoritative feed callback never invents ammunition") {
+    Fixture fixture;
+    auto const& entry = fixture.gun("ak47");
+    auto data = entry.data;
+    data.reload.infinite = true;
+    GunRuntime runtime(data, tacz::gun::identityFor(entry.id));
+    REQUIRE(runtime.restoreState({{"magazine", 0}, {"chambered", false}}));
+    REQUIRE(runtime.startReload(0));
+    CHECK(runtime.tick(60000));
+    CHECK(runtime.ammo().magazine == 0);
+    CHECK_FALSE(runtime.ammo().barrel);
 }
 
 #endif // TACZ_GUNPACK_DIR

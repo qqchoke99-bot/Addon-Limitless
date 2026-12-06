@@ -80,6 +80,52 @@ std::vector<ClientVtableCandidate> probeClientVtables(
     }
     return result;
 }
+std::vector<PlayerVtableCandidate> probePlayerVtables(
+    MemoryView const& memory, std::uintptr_t carriedItemAddress) {
+    std::vector<PlayerVtableCandidate> result;
+    if (!memory.ranges || !memory.executable(carriedItemAddress)) return result;
+    unsigned char first = 0;
+    std::memcpy(&first, &carriedItemAddress, 1);
+    constexpr char name[] = "11LocalPlayer";
+    constexpr auto prefix = (kPlayerCarriedItemSlot + 2) * kWord;
+    for (std::size_t i = 0; i < memory.rangeCount; ++i) {
+        auto const& range = memory.ranges[i];
+        if (range.executable || range.end <= range.start || range.end - range.start < kWord)
+            continue;
+        auto cursor = range.start;
+        auto const last = range.end - kWord;
+        while (cursor <= last) {
+            auto const* found = static_cast<unsigned char const*>(std::memchr(
+                reinterpret_cast<void const*>(cursor), first, last - cursor + 1));
+            if (!found) break;
+            auto const address = reinterpret_cast<std::uintptr_t>(found);
+            std::uintptr_t word = 0;
+            if (address % kWord == 0 && address >= prefix &&
+                readWord(memory, address, word) && word == carriedItemAddress) {
+                auto const header = address - prefix;
+                std::uintptr_t offset = 0, typeinfo = 0, nameAddress = 0;
+                bool valid = readWord(memory, header, offset) && offset == 0 &&
+                    readWord(memory, header + kWord, typeinfo) && typeinfo != 0 &&
+                    typeinfo <= std::numeric_limits<std::uintptr_t>::max() - kWord &&
+                    readWord(memory, typeinfo + kWord, nameAddress) &&
+                    memory.readable(nameAddress, sizeof(name)) &&
+                    std::memcmp(reinterpret_cast<void const*>(nameAddress), name, sizeof(name)) == 0;
+                auto const point = header + 2 * kWord;
+                for (std::size_t slot = 0; valid && slot <= kPlayerCarriedItemSlot; ++slot) {
+                    if (point > std::numeric_limits<std::uintptr_t>::max() - slot * kWord ||
+                        !readWord(memory, point + slot * kWord, word) || !memory.executable(word))
+                        valid = false;
+                }
+                if (valid && word == carriedItemAddress &&
+                    std::none_of(result.begin(), result.end(), [point](auto const& p) {
+                        return p.addressPoint == point;
+                    })) result.push_back({point, typeinfo, carriedItemAddress});
+            }
+            cursor = address + 1;
+        }
+    }
+    return result;
+}
 bool clientAccessorAnchorsAgree(ClientVtableCandidate const& candidate,
     std::span<std::uintptr_t const> regionHits, std::span<std::uintptr_t const> playerHits) {
     return candidate.slot30 != 0 && candidate.slot31 != 0 &&

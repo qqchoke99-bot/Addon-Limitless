@@ -99,6 +99,23 @@ void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry cons
 
     state.port    = std::make_unique<AndroidEnginePort>(state.calls, nullptr, packs, logger);
     state.session = std::make_unique<GunSession>(*state.port, packs);
+    liveInput().setEnabled(false);
+    state.report.initialized = true;
+}
+
+void shutdownGunTick() {
+    auto& state = GunTickState::instance();
+    std::lock_guard lock(state.mutex);
+    // Session holds references to the port and registry; destroy it first.
+    liveInput().setEnabled(false);
+    state.session.reset();
+    state.port.reset();
+    state.calls = EngineCallTable{};
+    state.report = GunTickReport{};
+    state.logger = nullptr;
+    state.ticks = 0;
+    state.clientAddressPoint = 0;
+    state.lastProbedClient = nullptr;
 }
 
 void onClientTick(void* clientInstance) {
@@ -124,6 +141,7 @@ void onClientTick(void* clientInstance) {
     auto const result = state.session->tick(nowMs(), input);
 
     state.report.active      = state.session->runtime() != nullptr;
+    liveInput().setEnabled(state.report.active);
     state.report.fired       = result.fired;
     state.report.projectiles = result.projectilesSpawned;
     state.report.entityHits  = result.entityHits;
@@ -136,8 +154,10 @@ void onClientTick(void* clientInstance) {
     }
 }
 
-GunTickReport const& gunTickReport() {
-    return GunTickState::instance().report;
+GunTickReport gunTickReport() {
+    auto& state = GunTickState::instance();
+    std::lock_guard lock(state.mutex);
+    return state.report;
 }
 
 } // namespace tacz::android

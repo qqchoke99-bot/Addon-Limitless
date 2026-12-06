@@ -110,3 +110,37 @@ TEST_CASE("client accessors require unique signatures agreeing with vtable") {
     player[0]++;
     CHECK_FALSE(clientAccessorAnchorsAgree(found[0], region, player));
 }
+
+TEST_CASE("LocalPlayer probe anchors the carried-item signature to primary RTTI") {
+    std::array<std::uintptr_t, 81> table{};
+    std::array<std::uintptr_t, 2> typeinfo{};
+    char name[] = "11LocalPlayer";
+    std::array<unsigned char, 256> code{};
+    auto base = reinterpret_cast<std::uintptr_t>(code.data());
+    typeinfo[1] = reinterpret_cast<std::uintptr_t>(name);
+    table[1] = reinterpret_cast<std::uintptr_t>(typeinfo.data());
+    for (std::size_t i = 0; i <= kPlayerCarriedItemSlot; ++i) table[i + 2] = base + i;
+    auto target = table[2 + kPlayerCarriedItemSlot];
+    auto range = [](void const* data, std::size_t size, bool executable = false) {
+        auto start = reinterpret_cast<std::uintptr_t>(data);
+        return MemoryView::Range{start, start + size, executable};
+    };
+    std::array ranges{range(table.data(), sizeof(table)), range(typeinfo.data(), sizeof(typeinfo)),
+                      range(name, sizeof(name)), range(code.data(), sizeof(code), true)};
+    MemoryView view{ranges.data(), ranges.size()};
+    auto found = probePlayerVtables(view, target);
+    REQUIRE(found.size() == 1);
+    CHECK(found[0].addressPoint == reinterpret_cast<std::uintptr_t>(&table[2]));
+    CHECK(found[0].carriedItem == target);
+    table[0] = 1;
+    CHECK(probePlayerVtables(view, target).empty());
+    table[0] = 0;
+    name[0] = 'X';
+    CHECK(probePlayerVtables(view, target).empty());
+    name[0] = '1';
+    table[80] = reinterpret_cast<std::uintptr_t>(name);
+    CHECK(probePlayerVtables(view, target).empty());
+    table[80] = target;
+    ranges[0].end -= sizeof(std::uintptr_t);
+    CHECK(probePlayerVtables(view, target).empty());
+}

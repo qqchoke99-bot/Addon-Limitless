@@ -29,6 +29,10 @@ struct FakePort final : EnginePort {
     std::optional<tacz::pack::ResourceId> held;
     nlohmann::json                        nbt = nlohmann::json::object();
     std::optional<std::uint64_t>           slot;
+    int                                    reserve = 10000;
+    bool                                   rejectReload = false;
+    bool                                   mutateOnReject = false;
+    int                                    stores = 0;
     glm::dvec3                            eye { 0, 1.6, 0 };
     glm::dvec3                            look { 0, 0, 1 };
     std::vector<gun::CandidateEntity>     entities;
@@ -48,7 +52,20 @@ struct FakePort final : EnginePort {
     std::optional<tacz::pack::ResourceId> heldGun() override { return held; }
     std::optional<std::uint64_t> heldGunSlot() override { return slot; }
     nlohmann::json heldGunNbt() override { return nbt; }
-    void storeHeldGunNbt(nlohmann::json const& value) override { nbt = value; }
+    void storeHeldGunNbt(nlohmann::json const& value) override { ++stores; nbt = value; }
+    std::optional<gun::GunAmmo> commitReloadFeed(gun::ReloadFeedRequest const& request) override {
+        if (rejectReload) {
+            if (mutateOnReject) nbt["owner"] = "external change";
+            return std::nullopt;
+        }
+        if (!held || request.identity.id != *held) return std::nullopt;
+        auto plan = gun::planReloadFeed(request, reserve);
+        if (!plan) return std::nullopt;
+        reserve -= plan->reserveConsumed;
+        nbt["magazine"] = plan->after.magazine;
+        nbt["chambered"] = plan->after.barrel;
+        return plan->after;
+    }
 
     glm::dvec3 eyePosition() override { return eye; }
     glm::dvec3 lookDirection() override { return look; }
@@ -434,6 +451,39 @@ TEST_CASE("continuous burst restarts after its trigger cooldown while held") {
     CHECK_FALSE(session.tick(400, fixture.trigger()).fired);
     CHECK(session.tick(500, fixture.trigger()).fired);
     CHECK(fixture.port.sounds == 4);
+}
+
+TEST_CASE("reload consumes only available reserve and does not fabricate rounds") {
+    Fixture fixture;
+    fixture.port.nbt = {{"magazine", 0}, {"chambered", false}};
+    fixture.port.reserve = 3;
+    GunSession session(fixture.port, fixture.registry);
+    auto reload = fixture.idle(); reload.reload = true;
+    REQUIRE(session.tick(0, reload).startedReload);
+    CHECK(session.tick(10000, fixture.idle()).finishedReload);
+    CHECK(fixture.port.reserve == 0);
+    CHECK(fixture.port.nbt["magazine"] == 2);
+    CHECK(fixture.port.nbt["chambered"] == true);
+}
+
+TEST_CASE("a rejected reload transaction leaves gun and reserve untouched") {
+    Fixture fixture;
+    fixture.port.nbt = {{"magazine", 0}, {"chambered", false}, {"owner", "unchanged"}};
+    fixture.port.reserve = 10;
+    fixture.port.rejectReload = true;
+    fixture.port.mutateOnReject = true;
+    GunSession session(fixture.port, fixture.registry);
+    auto reload = fixture.idle(); reload.reload = true;
+    REQUIRE(session.tick(0, reload).startedReload);
+    auto const stores = fixture.port.stores;
+    auto result = session.tick(10000, fixture.idle());
+    CHECK_FALSE(result.finishedReload);
+    CHECK(result.note == "reload transaction unavailable or rejected");
+    CHECK(fixture.port.stores == stores);
+    CHECK(fixture.port.reserve == 10);
+    CHECK(fixture.port.nbt["magazine"] == 0);
+    CHECK(fixture.port.nbt["chambered"] == false);
+    CHECK(fixture.port.nbt["owner"] == "external change");
 }
 
 #endif // TACZ_GUNPACK_DIR

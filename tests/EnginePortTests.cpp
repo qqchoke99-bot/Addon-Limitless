@@ -131,11 +131,13 @@ TEST_CASE("the live input is one shared object") {
     // The buttons and the key handler must agree about the trigger; if this ever returns
     // a copy, one source would silently stop working.
     auto& first = liveInput();
+    first.setEnabled(true);
     first.setTrigger(true);
     CHECK(liveInput().triggerHeld());
     first.setTrigger(false);
     CHECK_FALSE(liveInput().triggerHeld());
     CHECK(&first == &liveInput());
+    first.setEnabled(false);
 }
 
 TEST_CASE("accessors require an executable mapping, not merely a base-relative interval") {
@@ -220,4 +222,28 @@ TEST_CASE("keyboard controls use Android key codes and ignore repeated downs") {
     CHECK(input.consume().aiming);
     CHECK(handleGunKey(input, 30, false, false));
     CHECK_FALSE(input.consume().aiming);
+}
+
+TEST_CASE("disabled gun input never claims keys and cannot retain stale trigger state") {
+    TriggerState input(false);
+    CHECK_FALSE(handleGunKey(input, 46, true, true));
+    CHECK_FALSE(handleGunKey(input, 35, true, true));
+    CHECK_FALSE(handleGunKey(input, 30, true, true));
+    CHECK_FALSE(input.setTrigger(true));
+    input.pressReload();
+    CHECK_FALSE(input.consume().reload);
+    input.setEnabled(true);
+    CHECK(handleGunKey(input, 46, true, true));
+    CHECK(input.setTrigger(true));
+    CHECK(handleGunKey(input, 30, true, true));
+    input.setEnabled(false);
+    auto snapshot = input.consume();
+    CHECK_FALSE(snapshot.triggerHeld);
+    CHECK_FALSE(snapshot.triggerPressed);
+    CHECK_FALSE(snapshot.reload);
+    CHECK_FALSE(snapshot.aiming);
+    input.setEnabled(true);
+    CHECK_FALSE(input.consume().triggerHeld);
+    CHECK(handleGunKey(input, 46, true, true)); // prior key-down was cleared
+    CHECK(input.consume().reload);
 }

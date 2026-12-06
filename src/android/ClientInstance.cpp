@@ -8,6 +8,8 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <shared_mutex>
 #include <string_view>
 #include <vector>
 
@@ -21,17 +23,20 @@ namespace tacz::android {
 namespace {
 
 std::atomic<std::uint64_t> sTicks{0};
-void const*                sLastClientInstance = nullptr;
+std::atomic<void const*>   sLastClientInstance{nullptr};
 std::atomic<bool>          sSessionAttached{false};
+// Serializes attach/detach with in-flight hook callbacks holding registry references.
+std::shared_mutex          sSessionLifetime;
 std::uintptr_t             sUpdateAddress     = 0;
 ClientUpdateFn             sOriginalUpdate = nullptr;
 
 void afterClientInstanceUpdate(void* self) {
+    std::shared_lock lock(sSessionLifetime);
     if (sSessionAttached.load(std::memory_order_acquire)) onClientTick(self);
 }
 
 bool clientInstanceUpdateDetour(void* self, bool first, bool second) {
-    sLastClientInstance = self;
+    sLastClientInstance.store(self, std::memory_order_relaxed);
     // One line per ~100 ticks keeps the log useful without flooding logcat.
     std::uint64_t const tick = sTicks.fetch_add(1, std::memory_order_relaxed) + 1;
     if (tick == 1 || tick % 100 == 0) {
@@ -110,7 +115,6 @@ bool hookClientInstanceUpdate(ClientInstanceOffsets const& offsets, pl::log::Log
         logger.error("ClientInstance::update unresolved: {}", offsets.error);
         return false;
     }
-    sUpdateAddress     = offsets.update;
     auto const target = reinterpret_cast<pl::memory::FuncPtr>(offsets.update);
     auto const detour = reinterpret_cast<pl::memory::FuncPtr>(&clientInstanceUpdateDetour);
     auto const result = pl::memory::hook(
@@ -121,6 +125,7 @@ bool hookClientInstanceUpdate(ClientInstanceOffsets const& offsets, pl::log::Log
                      offsets.update, result);
         return false;
     }
+    sUpdateAddress = offsets.update;
     logger.info("hooked ClientInstance::update at {:#x} (base {:#x})",
                 offsets.update, offsets.moduleBase);
     return true;
@@ -131,7 +136,7 @@ std::uint64_t clientInstanceTickCount() noexcept {
 }
 
 void const* lastClientInstance() noexcept {
-    return sLastClientInstance;
+    return sLastClientInstance.load(std::memory_order_relaxed);
 }
 
 std::uintptr_t clientUpdateAddress() noexcept {
@@ -139,13 +144,16 @@ std::uintptr_t clientUpdateAddress() noexcept {
 }
 
 void attachGunSession(pl::log::Logger& logger, tacz::pack::GunPackRegistry const& packs) {
+    std::unique_lock lock(sSessionLifetime);
     initializeGunTick(logger, packs);
     sSessionAttached.store(true, std::memory_order_release);
 }
 
 void detachGunSession() noexcept {
+    std::unique_lock lock(sSessionLifetime);
     sSessionAttached.store(false, std::memory_order_release);
-    liveInput().reset();
+    shutdownGunTick(); // waits for any tick already inside the session
+    liveInput().setEnabled(false);
 }
 
 } // namespace tacz::android

@@ -27,19 +27,31 @@ struct SessionInput {
 // values and consume edges under the same lock, so callbacks cannot race with a tick.
 class TriggerState {
 public:
-    void setTrigger(bool held) {
+    explicit TriggerState(bool enabled = true) : enabled_(enabled) {}
+    // Disabling atomically drops held keys and pending edges, including those that
+    // race with a tick or a mod unload. No callback claims input while disabled.
+    void setEnabled(bool enabled) {
         std::lock_guard lock(mutex_);
+        enabled_ = enabled;
+        if (!enabled) resetLocked();
+    }
+    [[nodiscard]] bool enabled() const { std::lock_guard lock(mutex_); return enabled_; }
+    bool setTrigger(bool held) {
+        std::lock_guard lock(mutex_);
+        if (!enabled_) return false;
         if (!triggerHeld_ && held) triggerPressed_ = true;
         if (triggerHeld_ && !held) triggerReleased_ = true;
         triggerHeld_ = held;
+        return true;
     }
-    void setAim(bool held) { std::lock_guard lock(mutex_); aimHeld_ = held; }
-    void toggleAim() { std::lock_guard lock(mutex_); aimHeld_ = !aimHeld_; }
+    void setAim(bool held) { std::lock_guard lock(mutex_); if (enabled_) aimHeld_ = held; }
+    void toggleAim() { std::lock_guard lock(mutex_); if (enabled_) aimHeld_ = !aimHeld_; }
     // Capture the configured interaction mode on the down edge. A setting change
     // during a press cannot leave a hold stuck, and independent sources release safely.
-    void setAimSource(unsigned sourceMask, bool down, bool holdToAim) {
-        if (sourceMask == 0) return;
+    bool setAimSource(unsigned sourceMask, bool down, bool holdToAim) {
+        if (sourceMask == 0) return false;
         std::lock_guard lock(mutex_);
+        if (!enabled_) return false;
         bool const wasDown = (aimPressedSources_ & sourceMask) != 0;
         if (down && !wasDown) {
             aimPressedSources_ |= sourceMask;
@@ -49,18 +61,23 @@ public:
             aimPressedSources_ &= ~sourceMask;
             aimHoldSources_ &= ~sourceMask;
         }
+        return true;
     }
-    void pressReload() { std::lock_guard lock(mutex_); reloadEdge_ = true; }
-    void pressFireSelect() { std::lock_guard lock(mutex_); fireSelectEdge_ = true; }
-    void setReloadKey(bool down) {
+    void pressReload() { std::lock_guard lock(mutex_); if (enabled_) reloadEdge_ = true; }
+    void pressFireSelect() { std::lock_guard lock(mutex_); if (enabled_) fireSelectEdge_ = true; }
+    bool setReloadKey(bool down) {
         std::lock_guard lock(mutex_);
+        if (!enabled_) return false;
         if (down && !reloadKeyDown_) reloadEdge_ = true;
         reloadKeyDown_ = down;
+        return true;
     }
-    void setFireSelectKey(bool down) {
+    bool setFireSelectKey(bool down) {
         std::lock_guard lock(mutex_);
+        if (!enabled_) return false;
         if (down && !fireSelectKeyDown_) fireSelectEdge_ = true;
         fireSelectKeyDown_ = down;
+        return true;
     }
     [[nodiscard]] bool triggerHeld() const { std::lock_guard lock(mutex_); return triggerHeld_; }
     [[nodiscard]] bool aimHeld() const { std::lock_guard lock(mutex_); return aimHeld_ || aimHoldSources_ != 0; }
@@ -86,13 +103,17 @@ public:
     }
     void reset() {
         std::lock_guard lock(mutex_);
+        resetLocked();
+    }
+private:
+    void resetLocked() {
         triggerHeld_ = triggerPressed_ = triggerReleased_ = aimHeld_ = false;
         reloadEdge_ = fireSelectEdge_ = false;
         aimPressedSources_ = aimHoldSources_ = 0;
         reloadKeyDown_ = fireSelectKeyDown_ = false;
     }
-private:
     mutable std::mutex mutex_;
+    bool enabled_ = true;
     bool triggerHeld_ = false;
     bool triggerPressed_ = false;
     bool triggerReleased_ = false;

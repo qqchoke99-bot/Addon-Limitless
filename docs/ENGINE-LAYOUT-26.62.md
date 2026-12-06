@@ -170,3 +170,11 @@ BedrockTools [compares vanilla raw names without a namespace](https://github.com
 so do not assume this API returns the fully qualified identifier required by
 `HeldGunIdentityIndex`. No candidate is called until its result format, C++ ABI,
 stack lifetime, and a safe inventory path are validated on the target device.
+
+
+The bridge also performs a non-calling `11LocalPlayer` RTTI probe anchored by a
+unique 44-byte target-image signature for slot 78. The offline relocated-image
+C++ check locates address point `0x139f74e0`, typeinfo `0x139f8500`, and slot 78
+`0x1020287c`. It validates every slot through 78 as executable and rejects
+ambiguous matches. This does not obtain a live player, call the accessor, or prove
+the return type and lifetime. On-device validation is still required.

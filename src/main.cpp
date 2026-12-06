@@ -59,16 +59,18 @@ struct PackLoadState {
     std::thread                                  loader;
     std::thread                                  bridge;
     bool                                         started = false;
+    bool                                         stopping = false;
 
     ~PackLoadState() {
-        joinThread(bridge);
+        joinStartedLoader();
+        joinBridge();
     }
 
     // Moves the worker thread out and joins it. Must be called WITHOUT holding
     // `mutex`: the worker locks `mutex` when it publishes the registry.
-    void joinStartedLoader() { joinThread(loader); }
+    void joinStartedLoader() { auto thread = takeLoader(); joinThread(thread); }
 
-    void joinBridge() { joinThread(bridge); }
+    void joinBridge() { auto thread = takeBridge(); joinThread(thread); }
 
     [[nodiscard]] std::thread takeLoader() {
         std::lock_guard lock(mutex);
@@ -138,17 +140,21 @@ void runPackLoad(pl::log::Logger& logger, std::vector<fs::path> paths, fs::path 
     }
 
     auto& state = packLoadState();
+    // The bridge must finish before the session consumes its module and hook
+    // address. enable() starts the bridge before this worker while holding mutex.
+    state.joinBridge();
     {
         std::lock_guard lock(state.mutex);
+        if (state.stopping) return;
         state.registry = std::move(registry);
-    }
-
-    // The gun session only needs the registry; the engine call table inside it stays
-    // empty until each entry point is verified, which degrades to "the gun fires and
-    // counts rounds, but nothing spawns yet" rather than a crash.
-    if (auto const* published = state.registry.get(); published != nullptr) {
-        tacz::android::attachGunSession(logger, *published);
-        logger.info("TaCZ: gun session attached to the client tick");
+        // Hold the lifecycle lock across attachment so disable cannot destroy the
+        // registry between the stop check and session initialization.
+        if (tacz::android::bridgeReport().hooked) {
+            tacz::android::attachGunSession(logger, *state.registry);
+            logger.info("TaCZ: gun session attached to the client tick");
+        } else {
+            logger.warn("TaCZ: bridge unavailable; gun session remains detached");
+        }
     }
 }
 
@@ -192,27 +198,32 @@ public:
         // ModContext::logger() returns the process-wide Logger owned by
         // pl::log::Logger::getOrCreate(), so the reference stays valid after
         // enable() returns and may be used from the loader thread.
-        state.loader = std::thread([&logger, paths = packSearchPaths(context),
-                                    modRootPath = context.modRootPath()]() mutable {
-            runPackLoad(logger, std::move(paths), std::move(modRootPath));
-        });
-        state.started = true;
-
-        // M4-M12 all hang off the engine bridge; bring it up alongside the pack
-        // scan so neither waits for the other.
+        state.stopping = false;
+        // Publish the bridge thread before starting the loader. The loader joins
+        // it before reading bridge state, avoiding a partially initialized module.
         state.bridge = std::thread([&logger]() {
             auto const report = tacz::android::initializeBridge(logger);
             if (!report.hooked) {
                 logger.warn("TaCZ bridge incomplete: {}", report.error);
             }
         });
+        state.loader = std::thread([&logger, paths = packSearchPaths(context),
+                                    modRootPath = context.modRootPath()]() mutable {
+            runPackLoad(logger, std::move(paths), std::move(modRootPath));
+        });
+        state.started = true;
+
         return true;
     }
 
     bool disable(pl::mod::ModContext& context) {
         context.logger().info("TaCZ Android: disable");
-        tacz::android::detachGunSession();
         auto& state = packLoadState();
+        {
+            std::lock_guard lock(state.mutex);
+            state.stopping = true;
+        }
+        tacz::android::detachGunSession();
         state.joinStartedLoader();
         state.joinBridge();
         std::lock_guard lock(state.mutex);
@@ -223,8 +234,12 @@ public:
 
     bool unload(pl::mod::ModContext& context) {
         context.logger().info("TaCZ Android: unload");
-        tacz::android::detachGunSession();
         auto& state = packLoadState();
+        {
+            std::lock_guard lock(state.mutex);
+            state.stopping = true;
+        }
+        tacz::android::detachGunSession();
         state.joinStartedLoader();
         state.joinBridge();
         std::lock_guard lock(state.mutex);

@@ -40,7 +40,15 @@ public:
     virtual std::optional<std::uint64_t> heldGunSlot() { return std::nullopt; }
     // The held gun's NBT (ammo, heat, attachments); may be empty.
     virtual nlohmann::json heldGunNbt() = 0;
+    // Native implementation must verify that the same stack/slot revision is
+    // still selected before writing; stale writes must be rejected. A feed
+    // transaction must advance the observed revision before any later store.
     virtual void storeHeldGunNbt(nlohmann::json const& nbt) = 0;
+    // Must validate the same held stack and atomically commit both reserve and
+    // gun state. Unsupported bridges return nullopt without mutating anything.
+    virtual std::optional<gun::GunAmmo> commitReloadFeed(gun::ReloadFeedRequest const&) {
+        return std::nullopt;
+    }
 
     virtual glm::dvec3 eyePosition() = 0;
     virtual glm::dvec3 lookDirection() = 0;

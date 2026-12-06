@@ -8,6 +8,7 @@
 
 #include "android/ClientInstanceSignature.h"
 #include "android/ClientAccessorSignatures.h"
+#include "android/PlayerAccessorSignatures.h"
 #include "android/ModuleMap.h"
 #include "android/SignatureScanner.h"
 
@@ -230,4 +231,11 @@ TEST_CASE("client accessor signatures are distinct and parse completely") {
     CHECK(android::matchesAt(player.bytes, 0, player));
     CHECK_FALSE(android::matchesAt(player.bytes, 0, region));
     CHECK_FALSE(android::matchesAt(region.bytes, 0, player));
+}
+
+TEST_CASE("target player carried-item diagnostic signature parses") {
+    auto const pattern = android::parsePattern(android::kPlayerCarriedItemSignature);
+    REQUIRE(android::isValid(pattern));
+    CHECK(pattern.bytes.size() == 44);
+    CHECK(android::matchesAt(pattern.bytes, 0, pattern));
 }

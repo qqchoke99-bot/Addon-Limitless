@@ -2,12 +2,14 @@
 
 #include <unistd.h>
 
-#include <atomic>
+#include <mutex>
 #include <chrono>
 #include <thread>
 #include <vector>
 
 #include "android/ClientInstance.h"
+#include "android/ClientVtableProbe.h"
+#include "android/PlayerAccessorSignatures.h"
 #include "android/ModuleMap.h"
 #include "android/SignatureScanner.h"
 
@@ -15,7 +17,7 @@ namespace tacz::android {
 namespace {
 
 BridgeReport sReport;
-std::atomic<bool> sInitialized{false};
+std::mutex sBridgeMutex;
 
 // libminecraftpe.so is mapped a few seconds before the launcher loads native
 // mods, but do not depend on that ordering: wait for it to appear. A read-only
@@ -43,12 +45,13 @@ Module const* findGameModule() {
 } // namespace
 
 BridgeReport initializeBridge(pl::log::Logger& logger) {
-    if (sInitialized.exchange(true)) {
-        return sReport;
-    }
+    std::lock_guard lock(sBridgeMutex);
+    if (sReport.hooked) return sReport;
+    sReport = {};
 
-    Module const* module = nullptr;
-    for (int attempt = 0; attempt < 100; ++attempt) {
+    // Once found, retain the mapping storage and pointer across failed retries.
+    Module const* module = sModule;
+    for (int attempt = 0; module == nullptr && attempt < 100; ++attempt) {
         module = findGameModule();
         if (module != nullptr) {
             break;
@@ -86,6 +89,26 @@ BridgeReport initializeBridge(pl::log::Logger& logger) {
         logger.warn("TaCZ bridge: ClientInstance vtable unresolved: {}", vtable.error);
     }
 
+    // Non-calling LocalPlayer diagnostic: require both a unique code signature
+    // and the 11LocalPlayer RTTI-anchored primary vtable. Never publish the result
+    // as callable without on-device receiver and lifetime validation.
+    auto const playerPattern = parsePattern(kPlayerCarriedItemSignature);
+    auto const playerHits = locatePattern(*module, playerPattern);
+    if (playerHits.size() == 1) {
+        std::vector<MemoryView::Range> ranges;
+        for (auto const* range : module->readableRanges())
+            ranges.push_back({range->start, range->end, range->executable});
+        auto const players = probePlayerVtables({ranges.data(), ranges.size()}, playerHits[0]);
+        if (players.size() == 1) {
+            logger.info("TaCZ bridge: LocalPlayer diagnostic vtable {:#x}, carried item {:#x}; calls disabled",
+                        players[0].addressPoint, players[0].carriedItem);
+        } else {
+            logger.warn("TaCZ bridge: expected one LocalPlayer vtable, found {}", players.size());
+        }
+    } else {
+        logger.warn("TaCZ bridge: expected one carried-item signature, found {}", playerHits.size());
+    }
+
     sReport.hooked = hookClientInstanceUpdate(offsets, logger);
     if (!sReport.hooked) {
         sReport.error = "hook failed";
@@ -97,7 +120,8 @@ Module const* gameModule() {
     return sModule;
 }
 
-BridgeReport const& bridgeReport() noexcept {
+BridgeReport bridgeReport() {
+    std::lock_guard lock(sBridgeMutex);
     return sReport;
 }
 

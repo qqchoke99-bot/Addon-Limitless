@@ -60,7 +60,16 @@ int main(int argc, char** argv) {
                     static_cast<unsigned long>(v.typeinfo - base),
                     static_cast<unsigned long>(v.slot30 - base),
                     static_cast<unsigned long>(v.slot31 - base));
-    bool const ok = found.size() == 1 && found[0].addressPoint == base + 0x138904b0 &&
+    auto const players = probePlayerVtables({ranges, 3}, base + 0x1020287c);
+    std::printf("found %zu LocalPlayer candidates\n", players.size());
+    for (auto const& v : players)
+        std::printf("point=%#lx typeinfo=%#lx slot78=%#lx\n",
+                    static_cast<unsigned long>(v.addressPoint - base),
+                    static_cast<unsigned long>(v.typeinfo - base),
+                    static_cast<unsigned long>(v.carriedItem - base));
+    bool const ok = players.size() == 1 && players[0].addressPoint == base + 0x139f74e0 &&
+                    players[0].typeinfo == base + 0x139f8500 &&
+                    players[0].carriedItem == base + 0x1020287c && found.size() == 1 && found[0].addressPoint == base + 0x138904b0 &&
                     found[0].typeinfo == base + 0x13891580 &&
                     found[0].slot30 == base + 0x9b7f63c && found[0].slot31 == base + 0x9b7f6d0;
     munmap(p, size);

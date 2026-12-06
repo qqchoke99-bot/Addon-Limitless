@@ -23,13 +23,13 @@ map generated item identifiers and TaCZ gun-state fields, rejecting ambiguous id
 and malformed values; they do not yet read or write Bedrock ItemStack/NBT objects. The
 `hold_to_aim` and `auto_reload` settings are wired to input/session policy. The
 host session schedules bounded burst follow-up rounds and handles default reload phase
-timing and heat cooling, but it does not run each gun's Lua reload/shot/heat logic or
-consume real inventory.
+timing and heat cooling, and has a fail-closed reload transaction interface. It does not
+run each gun's Lua reload/shot/heat logic or consume real inventory.
 Ammunition authority, real held-item detection and actual sound/projectile output are
 still missing, so these changes do not establish parity.
 
-Do not push or run CI without explicit approval; CI is deferred until all milestones are
-done. Keep the Java camera bone out of converted geometry; do not add player render
+GitHub Actions may run once the user-approved 25% milestone is reached; the next run
+must wait until 50%. Do not push before that milestone. Keep the Java camera bone out of converted geometry; do not add player render
 controller changes, scripted behavior fallbacks, or global touch firing callbacks.
 
 ## Milestones
@@ -249,7 +249,19 @@ cooldown. It is a host simulation: it does not run the authoritative server sche
 Lua gun scripts, or an Android inventory adapter. Burst timing is tick-quantized, and a
 late tick emits due rounds together. Default reload times use feed and cooldown as
 elapsed-from-start boundaries and chamber a round on an empty closed-bolt reload. The
-host model still assumes reserve ammunition is available; **do not treat this as native
-inventory or multiplayer behavior**. Default heat cooling now uses the shared TACZ
+host model now requires a successful authoritative feed callback, and host fakes test
+limited reserve and rejected transactions. The Android port has no native implementation
+of that callback yet; it therefore cannot reload or consume reserve. **Do not treat this
+as native inventory or multiplayer behavior**. Default heat cooling now uses the shared TACZ
 rule and resets its clock on drawing or triggering, not each burst follow-up; scripted
 heat remains unwired. A same-slot replacement cannot yet be detected.
+
+
+### Lifecycle and input safety
+
+The loader waits for bridge initialization before attaching the session. Disable/unload
+stops attachment, waits for in-flight tick callbacks, destroys the session before its
+pack registry, and permits reinitialization. Host tests exercise repeated attach/detach
+and tick teardown with fake hook functions; actual launcher/device behavior is not yet
+verified. Bound keys and HUD input are ignored when no gun session is active, and are
+cleared on disable. This is not a substitute for detecting open game menus.
