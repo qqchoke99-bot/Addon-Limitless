@@ -32,7 +32,9 @@ namespace tacz::android {
 enum class EngineCall : unsigned char {
     GetLocalPlayer,      // ClientInstance* -> LocalPlayer*   (record client_slot::Player)
     GetRegion,           // ClientInstance* -> Level*         (record client_slot::Region)
-    GetPlayerPosition,   // LocalPlayer* -> Vec3 (feet)
+    // LocalPlayer* -> three floats in s0..s2 (NOT a struct return, and NOT a hidden
+    // pointer): 1.26.62 LocalPlayer vtable slot 15 returns the position in registers.
+    GetPlayerPosition,
     GetPlayerRotation,   // LocalPlayer* -> (pitch, yaw)
     GetHeldItem,         // LocalPlayer* -> ItemStack* (main hand)
     SetHeldItemNbt,      // LocalPlayer*, ItemStack*, CompoundTag* -> void
@@ -94,6 +96,8 @@ struct EngineImage {
     std::uintptr_t vtableOrigin = 0;
     std::uintptr_t getRegion = 0;
     std::uintptr_t getLocalPlayer = 0;
+    // LocalPlayer accessors, resolved from its own (plain pointer array) vtable.
+    std::uintptr_t getPosition = 0;
 
     // Readable mappings of the engine module. A slot is only read when it lies inside
     // one of them, so a bad anchor resolves to zero instead of faulting.

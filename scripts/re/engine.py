@@ -18,8 +18,11 @@ DYNAMIC = (0x14660000, 0x240)
 
 DT_RELA = 7
 DT_RELASZ = 8
-DT_RELR = 24
-R_AARCH64_RELATIVE = 1027
+R_AARCH64_RELATIVE = 1027      # *offset = base + addend
+# "Pointer already holds its value, add base to it" relocations. Android uses these for
+# vtables and typeinfo links; they are as authoritative as RELATIVE and must be included,
+# or a vtable's typeinfo word looks like it points nowhere.
+R_AARCH64_ABS64 = 257
 
 
 class Image:
@@ -49,14 +52,21 @@ class Image:
 
     @property
     def relative(self) -> dict[int, int]:
-        """offset -> addend for every R_AARCH64_RELATIVE entry."""
+        """offset -> value the loader places there, for every base-relative relocation.
+
+        For RELATIVE the value comes from the addend; for ABS64 the pointer is already in
+        the file. Both end up as `base + vaddr`, which is all the slot reader needs.
+        """
         if self._relative is None:
             out: dict[int, int] = {}
             offset, size = self.rela
             for i in range(0, size, 24):
                 r_offset, r_info, r_addend = struct.unpack_from("<QQq", self.data, offset + i)
-                if (r_info & 0xFFFFFFFF) == R_AARCH64_RELATIVE:
+                kind = r_info & 0xFFFFFFFF
+                if kind == R_AARCH64_RELATIVE:
                     out[r_offset] = r_addend & 0xFFFFFFFFFFFFFFFF
+                elif kind == R_AARCH64_ABS64:
+                    out[r_offset] = struct.unpack_from("<Q", self.data, r_offset)[0]
             self._relative = out
         return self._relative
 
@@ -68,12 +78,23 @@ class Image:
         return struct.unpack_from("<Q", self.data, offset)[0]
 
     def typeinfo_for(self, mangled_name: str) -> int | None:
-        """Address of the typeinfo object for a mangled class name, if present."""
+        """Address of the typeinfo object for a mangled class name, if present.
+
+        The object is `[vptr][&name]`; find the relocated word that points at the name
+        string rather than assuming the layout, since the preceding bytes are not
+        necessarily the vptr.
+        """
         name = mangled_name.encode()
-        index = self.data.find(name + b"\0")
-        if index < 0:
+        name_addr = self.data.find(name + b"\0")
+        if name_addr < 0:
             return None
-        return index - 8          # [vptr][&name]
+        for off, value in self.relative.items():
+            if value == name_addr and self.data[off - 8:off - 8 + 8] != b"":
+                # typeinfo object begins 8 bytes before its name word.
+                candidate = off - 8
+                if candidate >= 0:
+                    return candidate
+        return None
 
     def slots_referencing(self, target: int, limit: int = 8) -> list[int]:
         """Offsets of relocated words whose value is `target`."""

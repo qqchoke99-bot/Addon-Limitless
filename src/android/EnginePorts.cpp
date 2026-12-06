@@ -78,6 +78,7 @@ EngineCallReport resolveEngineCalls(EngineImage const& image, EngineCallTable& t
     };
     if (accept(image.getRegion)) table.set(EngineCall::GetRegion, image.getRegion);
     if (accept(image.getLocalPlayer)) table.set(EngineCall::GetLocalPlayer, image.getLocalPlayer);
+    if (accept(image.getPosition)) table.set(EngineCall::GetPlayerPosition, image.getPosition);
 
     // RVAs: guarded by the executable size, so an offset that does not belong to this
     // build cannot be called.

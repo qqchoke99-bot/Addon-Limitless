@@ -82,6 +82,35 @@ where the function lives; the addresses above are what the loader writes into th
 and that is what the port must read. What matters for the port is that
 `update` is record **8** — not 24 — so every hard-coded index in the old code was off.
 
+## `LocalPlayer`'s vtable is a plain pointer array
+
+A second, unrelated layout — which is why "the vtable format" has to be described per
+class, not per binary:
+
+```
+[offset-to-top = 0][&typeinfo][slot 0][slot 1]...
+```
+
+Found through the typeinfo (`11LocalPlayer`), whose name pointer is an
+`R_AARCH64_ABS64` relocation (type 257) — easy to miss, because the value is already in the
+file and no addend exists. `scripts/re/engine.py` now includes both relocation kinds.
+
+Table: file `0x139f74d0` (`.data.rel.ro`), typeinfo word at `+8`. Useful members, all
+identified by disassembly rather than by name:
+
+| slot | function | what it is |
+|---|---|---|
+| 15 | `0xfd8ed18` | reads `x8 = [this+0x228]`, returns `s0,s1,s2 = x8[0..2]` — a **position getter**, three floats in registers |
+| 16 | `0xfd8ed28` | `0.5 * max([this+0x230][6], [this+0x230][7])` — height, i.e. half the collision box |
+| 17 | `0xfd8ed44` | reads `this+0x228` (lower corner) and `this+0x230`, subtracts — **bounds / centre** |
+| 20 | `0x10206440` | |
+| 23 | `0x1020bb84` | starts with `ret`; then `strb w1, [x0, #0xa88]` — a setter fused after an empty virtual |
+
+`Player` (the base) adds ~50 slots before these; position/rotation at the `Actor` level are
+further down and still unmapped. The important shape is now known: **3 floats returned in
+`s0..s2`, not a struct by hidden pointer.** The old `EngineCall::GetPlayerPosition` entry
+described `LocalPlayer* -> Vec3`, which is the wrong calling convention and is corrected.
+
 ## Call-site evidence
 
 `update` is reached as record 8 of the table that begins at file `0xe66f08`. The two

@@ -79,6 +79,47 @@ Vtable readVtable(VtableSpec const& spec, MemoryView const& memory) {
     return table;
 }
 
+Vtable readPlainVtable(PlainVtableSpec const& spec, MemoryView const& memory) {
+    Vtable table;
+    if (spec.typeinfoWord == 0 || spec.typeinfo == 0) {
+        table.detail = "no typeinfo word to anchor the table on";
+        return table;
+    }
+    if (!memory.readable(spec.typeinfoWord, sizeof(std::uintptr_t))) {
+        table.detail = "the typeinfo word is not in a readable mapping";
+        return table;
+    }
+    std::uintptr_t stored = 0;
+    std::memcpy(&stored, reinterpret_cast<void const*>(spec.typeinfoWord), sizeof(stored));
+    if (stored != spec.typeinfo) {
+        table.detail = "the anchor word does not hold the expected typeinfo";
+        return table;
+    }
+
+    auto const first = spec.typeinfoWord + sizeof(std::uintptr_t);
+    for (std::size_t index = 0; index < spec.maxSlots; ++index) {
+        auto const slot = first + index * sizeof(std::uintptr_t);
+        if (!memory.readable(slot, sizeof(std::uintptr_t))) break;
+        std::uintptr_t fn = 0;
+        std::memcpy(&fn, reinterpret_cast<void const*>(slot), sizeof(fn));
+        if (!memory.executable(fn)) {
+            table.detail = "slot " + std::to_string(index)
+                         + " is not executable code; the table ends here";
+            break;
+        }
+        VtableSlot entry;
+        entry.index = index;
+        entry.fn    = fn;
+        entry.token = slot;
+        table.slots.push_back(entry);
+    }
+    if (!table.slots.empty()) {
+        table.origin       = spec.typeinfoWord - sizeof(std::uintptr_t);   // offset-to-top
+        table.addressPoint = table.slots.front().token;
+    }
+    return table;
+}
+
 std::uintptr_t slotAddress(Vtable const& table, std::size_t index) {
     if (auto const* found = table.slot(index); found != nullptr) return found->fn;
     return 0;

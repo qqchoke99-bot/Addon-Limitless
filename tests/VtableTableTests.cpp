@@ -155,3 +155,75 @@ TEST_CASE("slotAddress returns zero for an index the table does not reach") {
     CHECK(slotAddress(table, 0) != 0);
     CHECK(slotAddress(table, 99) == 0);
 }
+
+namespace {
+
+// A plain pointer-array vtable: [offset-to-top = 0][&typeinfo][slot0][slot1]...
+struct FakePlainVtable {
+    std::vector<std::uint8_t> bytes;
+    std::vector<MemoryView::Range> ranges;
+    std::uintptr_t typeinfo = 0;
+    std::uintptr_t typeinfoWord = 0;
+
+    explicit FakePlainVtable(std::size_t slots) {
+        bytes.resize((slots + 2) * 8 + 0x100, 0);
+        auto const base = reinterpret_cast<std::uintptr_t>(bytes.data());
+        typeinfoWord = base + 8;                       // [0] = offset-to-top, [1] = typeinfo
+        typeinfo     = base + bytes.size() - 8;        // pretend the typeinfo lives last
+        auto const zero = std::uintptr_t{0};
+        std::memcpy(bytes.data(), &zero, 8);
+        std::memcpy(bytes.data() + 8, &typeinfo, 8);
+        for (std::size_t i = 0; i < slots; ++i) {
+            auto const fn = base + i * 8;              // any address in the buffer
+            std::memcpy(bytes.data() + 16 + i * 8, &fn, 8);
+        }
+        ranges.push_back(MemoryView::Range{ base, base + bytes.size(), true });
+    }
+
+    [[nodiscard]] MemoryView view() const {
+        MemoryView memory;
+        memory.ranges     = ranges.data();
+        memory.rangeCount = ranges.size();
+        return memory;
+    }
+};
+
+} // namespace
+
+TEST_CASE("a plain pointer-array vtable is read from its typeinfo word") {
+    FakePlainVtable fake(6);
+    auto const table = readPlainVtable(
+        PlainVtableSpec{ .typeinfoWord = fake.typeinfoWord, .typeinfo = fake.typeinfo },
+        fake.view());
+
+    REQUIRE(table.valid());
+    CHECK(table.slots.size() == 6);
+    CHECK(table.slots.at(0).token == fake.typeinfoWord + 8);   // slot 0 follows the typeinfo
+    // The origin is the offset-to-top word, which precedes the typeinfo.
+    CHECK(table.origin == fake.typeinfoWord - 8);
+}
+
+TEST_CASE("a plain reader refuses a record table's anchor") {
+    // Handing the wrong layout to a reader must fail rather than walk data. A 24-byte
+    // record table's word 0 is a function, so it cannot hold a typeinfo.
+    FakeTable records(4);
+    auto const table = readPlainVtable(
+        PlainVtableSpec{ .typeinfoWord = records.origin(), .typeinfo = 0xDEAD },
+        records.view());
+    CHECK_FALSE(table.valid());
+    CHECK(table.detail.find("typeinfo") != std::string::npos);
+}
+
+TEST_CASE("a plain reader stops where the pointers stop being code") {
+    FakePlainVtable fake(8);
+    // Break slot 3 by pointing it outside the mapping.
+    std::uintptr_t bad = 0xDEAD0000;
+    std::memcpy(fake.bytes.data() + 16 + 3 * 8, &bad, 8);
+
+    auto const table = readPlainVtable(
+        PlainVtableSpec{ .typeinfoWord = fake.typeinfoWord, .typeinfo = fake.typeinfo },
+        fake.view());
+    REQUIRE(table.valid());
+    CHECK(table.slots.size() == 3);
+    CHECK(table.detail.find("executable") != std::string::npos);
+}

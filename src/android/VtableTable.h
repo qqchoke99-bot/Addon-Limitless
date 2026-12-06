@@ -86,4 +86,19 @@ struct MemoryView {
 // Absolute address of a slot's function, or 0 when the table does not reach that index.
 [[nodiscard]] std::uintptr_t slotAddress(Vtable const& table, std::size_t index);
 
+// Reads a vtable laid out the other way: `[offset-to-top = 0][&typeinfo][slot 0]...`.
+//
+// Bedrock is not consistent across classes — `ClientInstance` uses 24-byte records while
+// `LocalPlayer` uses a plain pointer array — so both readers exist and each refuses the
+// other's layout (a record table's word 0 is a function, a plain table's word 0 is 0).
+struct PlainVtableSpec {
+    // Absolute address of the `&typeinfo` word.
+    std::uintptr_t typeinfoWord = 0;
+    // Expected typeinfo address, so a wrong word is rejected rather than walking data.
+    std::uintptr_t typeinfo = 0;
+    std::size_t    maxSlots = 400;
+};
+
+[[nodiscard]] Vtable readPlainVtable(PlainVtableSpec const& spec, MemoryView const& memory);
+
 } // namespace tacz::android

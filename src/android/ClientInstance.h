@@ -53,6 +53,17 @@ constexpr std::size_t Region  = 14;  // resolve(this + 0x240) -> Level*
 constexpr std::size_t Player  = 15;  // resolve(this + 0x240), then slot 0x10 -> LocalPlayer*
 } // namespace client_slot
 
+// LocalPlayer's vtable is a plain pointer array (see docs/ENGINE-LAYOUT-26.62.md), so its
+// indices are unrelated to ClientInstance's. This one was identified by disassembly: it
+// reads `[this+0x228]` and returns three floats.
+namespace local_player_slot {
+constexpr std::size_t Position = 15;
+} // namespace local_player_slot
+
+// The typeinfo object of a class, found by its mangled name; 0 when absent. Only used to
+// anchor a vtable search, never for a call.
+[[nodiscard]] std::uintptr_t findTypeinfo(Module const& module, std::string_view mangledName);
+
 struct ClientInstanceVtable {
     std::uintptr_t addressPoint = 0;   // token of record 0
     std::uintptr_t origin       = 0;   // address of record 0
@@ -72,6 +83,11 @@ struct ClientInstanceVtable {
 // to a `.data.rel.ro` token whose contents are `udf #0`. Do not reintroduce that scan.
 [[nodiscard]] ClientInstanceVtable resolveClientInstanceVtable(Module const& module,
                                                                std::uintptr_t updateAddress);
+
+// Resolves the LocalPlayer vtable and its position accessor. Returns 0 when the typeinfo
+// or the table cannot be found, so the port keeps its synthetic position instead of
+// calling something that is not a function.
+[[nodiscard]] std::uintptr_t resolveLocalPlayerPosition(Module const& module);
 
 // Installs the per-tick detour. Returns false (and logs) if the target is
 // unresolved or the hook fails; never throws into the game.

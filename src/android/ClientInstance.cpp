@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 #include <vector>
 
 #include "android/GunTick.h"
@@ -137,6 +138,67 @@ ClientInstanceVtable resolveClientInstanceVtable(Module const& module, std::uint
         out.error = "update resolved but the table did not yield it";
     }
     return out;
+}
+
+std::uintptr_t findTypeinfo(Module const& module, std::string_view mangledName) {
+    // The typeinfo name string is plain bytes in .rodata; the typeinfo object holds a
+    // pointer to it. That pointer may be a RELR/ABS64 relocation, so the value in the file
+    // is what the loader keeps — find the word, then step back to the object.
+    std::vector<std::uint8_t> needle(mangledName.begin(), mangledName.end());
+    needle.push_back(0);
+    for (auto const* range : module.readableRanges()) {
+        auto const* base = reinterpret_cast<std::uint8_t const*>(range->start);
+        auto const  size = range->size();
+        for (std::size_t i = 0; i + needle.size() <= size; ++i) {
+            if (std::memcmp(base + i, needle.data(), needle.size()) != 0) continue;
+            auto const nameAddress = range->start + i;
+            // Look for a word holding this address in the same range.
+            for (std::size_t j = 0; j + sizeof(std::uintptr_t) <= size; j += sizeof(std::uintptr_t)) {
+                std::uintptr_t value = 0;
+                std::memcpy(&value, base + j, sizeof(value));
+                if (value == nameAddress) {
+                    return range->start + j - sizeof(std::uintptr_t);
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+std::uintptr_t resolveLocalPlayerPosition(Module const& module) {
+    auto const typeinfo = findTypeinfo(module, "11LocalPlayer");
+    if (typeinfo == 0) return 0;
+
+    // The vtable's typeinfo word is somewhere data-side; find every word holding the
+    // typeinfo and keep the one that reads as a plain pointer table.
+    std::vector<MemoryView::Range> ranges;
+    for (auto const* range : module.readableRanges()) {
+        ranges.push_back(MemoryView::Range{ range->start, range->end, range->executable });
+    }
+    MemoryView memory;
+    memory.base       = module.base();
+    memory.ranges     = ranges.data();
+    memory.rangeCount = ranges.size();
+
+    for (auto const* range : module.readableRanges()) {
+        if (range->executable) continue;   // vtables live in data
+        auto const* bytes = reinterpret_cast<std::uint8_t const*>(range->start);
+        for (std::size_t offset = 0; offset + sizeof(std::uintptr_t) <= range->size();
+             offset += sizeof(std::uintptr_t)) {
+            std::uintptr_t value = 0;
+            std::memcpy(&value, bytes + offset, sizeof(value));
+            if (value != typeinfo) continue;
+
+            auto const table = readPlainVtable(
+                PlainVtableSpec{ .typeinfoWord = range->start + offset, .typeinfo = typeinfo },
+                memory);
+            if (!table.valid()) continue;
+            if (auto const position = slotAddress(table, local_player_slot::Position); position != 0) {
+                return position;
+            }
+        }
+    }
+    return 0;
 }
 
 bool hookClientInstanceUpdate(ClientInstanceOffsets const& offsets, pl::log::Logger& logger) {
