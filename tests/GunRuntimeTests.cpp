@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <limits>
 #include <vector>
 
 #include "gun/GunRuntime.h"
@@ -143,12 +144,17 @@ TEST_CASE("Reloading refills the magazine after the pack's reload time") {
     REQUIRE(runtime.startReload(now));
     CHECK(tacz::gun::isReloadingEmpty(runtime.reload().type));
 
-    auto const emptyMs = static_cast<int64_t>(data.reload.feed.empty * 1000.f)
-                       + static_cast<int64_t>(data.reload.cooldown.empty * 1000.f);
-    CHECK_FALSE(runtime.tick(now + emptyMs - 2));
+    auto const feedMs = static_cast<int64_t>(data.reload.feed.empty * 1000.f);
+    auto const emptyMs = static_cast<int64_t>(data.reload.cooldown.empty * 1000.f);
+    REQUIRE(feedMs < emptyMs);
+    CHECK_FALSE(runtime.tick(now + feedMs - 1));
     CHECK(runtime.ammo().magazine == 0);
+    CHECK_FALSE(runtime.tick(now + feedMs));
+    CHECK(runtime.ammo().magazine == data.ammoAmount - 1);
+    CHECK(runtime.ammo().barrel);
+    CHECK_FALSE(runtime.tick(now + emptyMs - 1));
     CHECK(runtime.tick(now + emptyMs));
-    CHECK(runtime.ammo().magazine == data.ammoAmount);
+    CHECK(runtime.ammo().magazine == data.ammoAmount - 1);
     CHECK_FALSE(tacz::gun::isReloading(runtime.reload().type));
 }
 
@@ -237,10 +243,9 @@ TEST_CASE("An extended magazine raises the capacity") {
     REQUIRE(runtime.ammo().magazine < (*mags)[0]);
     REQUIRE(runtime.startReload(now));
     auto const& data = fixture.gun("ak47").data;
-    auto const total = static_cast<int64_t>(data.reload.feed.empty * 1000.f)
-                     + static_cast<int64_t>(data.reload.cooldown.empty * 1000.f);
+    auto const total = static_cast<int64_t>(data.reload.cooldown.empty * 1000.f);
     runtime.tick(now + total);
-    CHECK(runtime.ammo().magazine == (*mags)[0]);
+    CHECK(runtime.ammo().magazine == (*mags)[0] - 1);
     CHECK(runtime.ammo().magazine > base);
 }
 
@@ -270,6 +275,86 @@ TEST_CASE("An overheated gun refuses to fire") {
     auto event = runtime.tryShoot({ 0, 0, 0 }, { 0, 0, 1 }, triggerAt(now));
     CHECK_FALSE(event.fired);
     CHECK(event.overheated);
+}
+
+TEST_CASE("scheduled burst rounds keep trigger cooldown and prepared inaccuracy") {
+    Fixture fixture;
+    auto const& entry = fixture.gun("b93r");
+    auto data = entry.data;
+    data.heat = tacz::pack::GunHeatData{};
+    data.heat->max = 1;
+    data.heat->perShot = 1;
+    GunRuntime runtime(data, tacz::gun::identityFor(entry.id));
+    auto first = runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(0));
+    REQUIRE(first.fired);
+    CHECK(first.overheated);
+    auto next = runtime.tryBurstFollowUp({0,0,0}, {0,0,1}, triggerAt(100), first.inaccuracy);
+    CHECK(next.fired); // a burst already accepted continues even if the first round locked heat
+    CHECK(next.inaccuracy == first.inaccuracy);
+    auto nextTrigger = runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(200));
+    CHECK_FALSE(nextTrigger.fired);
+    CHECK(nextTrigger.overheated);
+    runtime.setFireMode(tacz::pack::FireMode::Semi);
+    CHECK_FALSE(runtime.tryBurstFollowUp({0,0,0}, {0,0,1}, triggerAt(300), 1).fired);
+}
+
+TEST_CASE("reload feeds at its first boundary and preserves a tactical chamber") {
+    Fixture fixture;
+    auto const& entry = fixture.gun("ak47");
+    auto data = entry.data;
+    data.reload.feed.tactical = 1.f;
+    data.reload.cooldown.tactical = 2.f;
+    GunRuntime runtime(data, tacz::gun::identityFor(entry.id));
+    REQUIRE(runtime.restoreState({{"magazine", 2}, {"chambered", true}}));
+    REQUIRE(runtime.startReload(0));
+    CHECK_FALSE(runtime.tick(999));
+    CHECK(runtime.ammo().magazine == 2);
+    CHECK_FALSE(runtime.tick(1000));
+    CHECK(runtime.ammo().magazine == data.ammoAmount);
+    CHECK(runtime.ammo().barrel);
+    CHECK_FALSE(runtime.tick(1999));
+    CHECK(runtime.tick(2000));
+}
+
+TEST_CASE("an open-bolt empty reload does not invent a chambered round") {
+    Fixture fixture;
+    auto const& entry = fixture.gun("ak47");
+    auto data = entry.data;
+    data.bolt = tacz::pack::Bolt::OpenBolt;
+    data.reload.feed.empty = 1.f;
+    data.reload.cooldown.empty = .5f; // malformed ordering still cannot finish before feeding
+    GunRuntime runtime(data, tacz::gun::identityFor(entry.id));
+    REQUIRE(runtime.restoreState({{"magazine", 0}, {"chambered", false}}));
+    REQUIRE(runtime.startReload(0));
+    CHECK_FALSE(runtime.tick(999));
+    CHECK(runtime.tick(1000));
+    CHECK(runtime.ammo().magazine == data.ammoAmount);
+    CHECK_FALSE(runtime.ammo().barrel);
+}
+
+TEST_CASE("burst follow-ups do not restart the trigger cooldown") {
+    Fixture fixture;
+    auto runtime = fixture.make("b93r");
+    auto first = runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(0));
+    REQUIRE(first.fired);
+    auto follow = runtime.tryBurstFollowUp({0,0,0}, {0,0,1}, triggerAt(67), first.inaccuracy);
+    REQUIRE(follow.fired);
+    CHECK_FALSE(runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(first.cooldownMs - 1)).fired);
+    CHECK(runtime.tryShoot({0,0,0}, {0,0,1}, triggerAt(first.cooldownMs)).fired);
+}
+
+TEST_CASE("huge reload durations saturate without integer overflow") {
+    Fixture fixture;
+    auto const& entry = fixture.gun("ak47");
+    auto data = entry.data;
+    data.reload.feed.empty = std::numeric_limits<float>::max();
+    data.reload.cooldown.empty = std::numeric_limits<float>::max();
+    GunRuntime runtime(data, tacz::gun::identityFor(entry.id));
+    REQUIRE(runtime.restoreState({{"magazine", 0}, {"chambered", false}}));
+    REQUIRE(runtime.startReload(100));
+    CHECK(runtime.reloadRemainingMs() > 0);
+    CHECK_FALSE(runtime.tick(101));
+    CHECK(runtime.ammo().magazine == 0);
 }
 
 #endif // TACZ_GUNPACK_DIR

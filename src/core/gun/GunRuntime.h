@@ -126,6 +126,12 @@ public:
     ShotEvent tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
         PlayerGunContext const& context);
 
+    // A scheduled round in the already accepted burst. It consumes one round but
+    // does not restart the trigger cooldown; the preparation-time inaccuracy is
+    // retained across rounds. Caller owns selection/lifetime and scheduling checks.
+    ShotEvent tryBurstFollowUp(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
+        PlayerGunContext const& context, float preparedInaccuracy);
+
     // Persisted item NBT: magazine + chamber, heat and the selected fire mode.
     [[nodiscard]] nlohmann::json saveState() const;
     bool restoreState(nlohmann::json const& state);
@@ -150,6 +156,8 @@ private:
         int64_t                    lastHeatMs   = 0;
     };
 
+    ShotEvent shootRound(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
+        PlayerGunContext const& context, std::optional<float> burstInaccuracy);
     [[nodiscard]] std::optional<int> attachmentRpm() const;
     [[nodiscard]] int magazineCapacity() const;
     void applyRecoil(float& pitch, float& yaw, std::optional<FireMode> mode);

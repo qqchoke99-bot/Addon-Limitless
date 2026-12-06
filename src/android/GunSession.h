@@ -98,6 +98,11 @@ private:
     // Values last persisted, used to detect external edits without discarding other NBT.
     std::optional<nlohmann::json>      lastStoredState_;
     bool                              lastShotSucceeded_ = false;
+    // Bounded pending rounds are scoped to this binding and canceled on selection change.
+    int                               burstRemaining_ = 0;
+    std::int64_t                      nextBurstMs_ = 0;
+    std::int64_t                      burstPeriodMs_ = 0;
+    float                             burstInaccuracy_ = 0;
 };
 
 } // namespace tacz::android

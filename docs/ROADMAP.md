@@ -21,9 +21,11 @@ selects the display's shoot sound, consumes thread-safe input snapshots, and can
 when a future engine adapter supplies a selected-slot token. Pure host-tested helpers
 map generated item identifiers and TaCZ gun-state fields, rejecting ambiguous identifiers
 and malformed values; they do not yet read or write Bedrock ItemStack/NBT objects. The
-`hold_to_aim` and `auto_reload` settings are wired to input/session policy. Burst
-follow-up rounds, ammunition inventory authority, real held-item detection and actual
-sound/projectile output are still missing, so these changes do not establish parity.
+`hold_to_aim` and `auto_reload` settings are wired to input/session policy. The
+host session schedules bounded burst follow-up rounds and handles default reload phase
+timing, but it does not run each gun's Lua reload/shot logic or consume real inventory.
+Ammunition authority, real held-item detection and actual sound/projectile output are
+still missing, so these changes do not establish parity.
 
 Do not push or run CI without explicit approval; CI is deferred until all milestones are
 done. Keep the Java camera bone out of converted geometry; do not add player render
@@ -187,7 +189,7 @@ coverage is not a claim of full parity or exhaustive testing.
 | M | Portable part (done, host-tested) | Engine part (remaining) |
 |---|---|---|
 | M4 view-model | — | RenderDragon draw: gun geometry + skeleton from `pack/GunAnimations`, ADS FOV |
-| M5 shooting | `gun/GunRuntime` (magazine/chamber, trigger cooldown, fire modes, heat, reload timers, recoil, spread) + `android/GunSession` tick loop and registered input | validate input on device; implement `EnginePort`, native inventory, burst and authority |
+| M5 shooting | `gun/GunRuntime` (magazine/chamber, trigger cooldown, fire modes, heat, reload timers, recoil, spread) + host-tested `android/GunSession` burst loop and registered input | validate input on device; implement `EnginePort`, native inventory, Lua behavior and authority |
 | M6 ballistics | `gun/Ballistics` (flight, damage table, headshots, pierce, blocker, water, expiry) + `model/BulletHole` | spawn/sync the projectile entity or draw the tracer |
 | M7 attachments | `gun/Refit` local install/unload with the server's guards; `AttachmentVariants` UI lists; `RefitProtocol` for multiplayer | the refit screen itself |
 | M8 world content | `pack/WorkbenchData`, `gun/WorkbenchCraft`, `model/*` | the three block entities |
@@ -236,3 +238,15 @@ everything it ships, so re-importing replaces the packs instead of leaving stale
 - Every hook needs a guarded signature check and a logged failure, never a blind detour.
 - Tests for pure logic stay in `tests/` and run on the host; device-only behaviour is validated by hand and
   recorded in `docs/`.
+
+
+### Host burst and reload scope
+
+The local session schedules follow-up burst rounds after an accepted trigger, cancels
+them when the gun/slot changes, bounds malformed burst counts, and preserves the trigger
+cooldown. It is a host simulation: it does not run the authoritative server scheduler,
+Lua gun scripts, or an Android inventory adapter. Burst timing is tick-quantized, and a
+late tick emits due rounds together. Default reload times use feed and cooldown as
+elapsed-from-start boundaries and chamber a round on an empty closed-bolt reload. The
+host model still assumes reserve ammunition is available; **do not treat this as native
+inventory or multiplayer behavior**. A same-slot replacement cannot yet be detected.

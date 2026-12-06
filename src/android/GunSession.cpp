@@ -1,6 +1,7 @@
 #include "android/GunSession.h"
 
 #include <algorithm>
+#include <limits>
 #include <string>
 
 #include "gun/ShootRules.h"
@@ -30,6 +31,7 @@ bool GunSession::bindHeldGun(tacz::pack::ResourceId const& id, nlohmann::json co
     boundSlot_.reset();
     lastStoredState_.reset();
     lastShotSucceeded_ = false;
+    burstRemaining_ = 0;
     auto const* entry = packs_.gun(id);
     if (entry == nullptr) {
         report.note = "held item is not a loaded gun: " + id.toString();
@@ -56,6 +58,7 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
             boundSlot_.reset();
             lastStoredState_.reset();
             lastShotSucceeded_ = false;
+            burstRemaining_ = 0;
             report.note = "put the gun away";
         }
         stepProjectiles(report);
@@ -96,8 +99,12 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
     bool const triggerActive = input.triggerHeld || input.triggerPressed;
     if (!input.triggerHeld || input.triggerReleased) lastShotSucceeded_ = false;
 
+    // Do not change reload/mode while a burst is still in flight. External mode
+    // changes invalidate pending shots rather than sending rounds from a different mode.
+    if (runtime.fireMode() != tacz::pack::FireMode::Burst) burstRemaining_ = 0;
+
     // --- reload -------------------------------------------------------------------
-    if (input.reload) {
+    if (input.reload && !burstRemaining_) {
         report.startedReload = runtime.startReload(nowMs);
         if (!report.startedReload) report.note = "reload refused";
     }
@@ -106,7 +113,7 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
         port_.showMessage("Reloaded");
     }
 
-    if (input.fireSelect) {
+    if (input.fireSelect && !burstRemaining_) {
         auto mode = runtime.cycleFireMode();
         report.note = mode == tacz::pack::FireMode::Auto  ? "fire mode: auto"
                     : mode == tacz::pack::FireMode::Semi  ? "fire mode: semi"
@@ -116,50 +123,74 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
     // Auto reload is opt-in and starts on release when the gun is actually empty.
     // Inventory/reserve handling still needs a real engine bridge.
     auto const bolt = runtime.data().bolt.value_or(tacz::pack::Bolt::OpenBolt);
-    if (input.autoReload && !triggerActive &&
+    if (input.autoReload && !burstRemaining_ && !triggerActive &&
         gun::availableRounds(bolt, runtime.ammo()) < 1 && !report.startedReload) {
         report.startedReload = runtime.startReload(nowMs);
     }
 
-    // --- trigger ------------------------------------------------------------------
-    // Continuous modes can fire again after their cooldown; semi/non-continuous burst
-    // require a release after a successful pull. Burst follow-up rounds are not yet wired.
-    if (triggerActive && (gun::firesContinuously(runtime.data(), runtime.fireMode()) ||
-                              !lastShotSucceeded_)) {
-        gun::PlayerGunContext context;
-        context.aiming       = input.aiming;
-        context.sneaking     = input.sneaking;
-        context.crawling     = input.crawling;
-        context.sprinting    = input.sprinting;
-        context.onGround     = input.onGround;
-        context.inWater      = input.inWater;
-        context.speedPerTick = input.speedPerTick;
-        context.nowMs        = nowMs;
+    // --- trigger and burst rounds -------------------------------------------------
+    gun::PlayerGunContext context;
+    context.aiming       = input.aiming;
+    context.sneaking     = input.sneaking;
+    context.crawling     = input.crawling;
+    context.sprinting    = input.sprinting;
+    context.onGround     = input.onGround;
+    context.inWater      = input.inWater;
+    context.speedPerTick = input.speedPerTick;
+    context.nowMs        = nowMs;
 
+    auto emit = [&](gun::ShotEvent const& event) {
+        report.fired = true;
+        auto const owner = port_.localPlayerId();
+        bool tracer = gun::tracer::next(shotCounter_, runtime.data().bullet.tracerCountInterval);
+        for (auto const& spec : event.projectiles) {
+            auto projectile = gun::BallisticProjectile::spawn(
+                spec.bullet, spec.damage, spec.position, spec.velocity, owner);
+            projectile.setTracer(tracer);
+            projectiles_.push_back(std::move(projectile));
+            ++report.projectilesSpawned;
+        }
+        auto const* entry = packs_.gun(*boundGun_);
+        auto const* display = entry && entry->index.display
+            ? packs_.gunDisplay(*entry->index.display) : nullptr;
+        if (display) {
+            auto const sound = display->sounds.find("shoot");
+            if (sound != display->sounds.end())
+                port_.playSound(sound->second.toString(), port_.eyePosition());
+        }
+        port_.applyRecoil(event.recoilPitch, event.recoilYaw);
+        if (event.overheated) port_.showMessage("Overheated");
+    };
+
+    // A late tick may need several rounds, but a corrupt pack cannot schedule an
+    // unbounded loop. Strict > matches CycleTasks' period comparison.
+    while (burstRemaining_ > 0 && nowMs > nextBurstMs_) {
+        auto event = runtime.tryBurstFollowUp(port_.eyePosition(), port_.lookDirection(),
+                                               context, burstInaccuracy_);
+        if (!event.fired) { burstRemaining_ = 0; break; }
+        emit(event);
+        --burstRemaining_;
+        if (nextBurstMs_ > std::numeric_limits<std::int64_t>::max() - burstPeriodMs_) {
+            burstRemaining_ = 0;
+            break;
+        }
+        nextBurstMs_ += burstPeriodMs_;
+    }
+
+    if (!burstRemaining_ && triggerActive &&
+        (gun::firesContinuously(runtime.data(), runtime.fireMode()) || !lastShotSucceeded_)) {
         auto event = runtime.tryShoot(port_.eyePosition(), port_.lookDirection(), context);
-        report.fired = event.fired;
         if (event.fired) {
             lastShotSucceeded_ = true;
-            auto const owner = port_.localPlayerId();
-            auto const interval = runtime.data().bullet.tracerCountInterval;
-            bool tracer = gun::tracer::next(shotCounter_, interval);
-            for (auto const& spec : event.projectiles) {
-                auto projectile = gun::BallisticProjectile::spawn(
-                    spec.bullet, spec.damage, spec.position, spec.velocity, owner);
-                projectile.setTracer(tracer);
-                projectiles_.push_back(std::move(projectile));
-                ++report.projectilesSpawned;
+            emit(event);
+            if (runtime.fireMode() == tacz::pack::FireMode::Burst) {
+                burstRemaining_ = std::clamp(runtime.data().burst.count, 1, 256) - 1;
+                burstPeriodMs_ = std::max<std::int64_t>(gun::burstShootIntervalMs(runtime.data()), 1);
+                burstInaccuracy_ = event.inaccuracy;
+                if (nowMs > std::numeric_limits<std::int64_t>::max() - burstPeriodMs_)
+                    burstRemaining_ = 0;
+                else nextBurstMs_ = nowMs + burstPeriodMs_;
             }
-            auto const* entry = packs_.gun(*boundGun_);
-            auto const* display = entry && entry->index.display
-                ? packs_.gunDisplay(*entry->index.display) : nullptr;
-            if (display) {
-                auto const sound = display->sounds.find("shoot");
-                if (sound != display->sounds.end())
-                    port_.playSound(sound->second.toString(), port_.eyePosition());
-            }
-            port_.applyRecoil(event.recoilPitch, event.recoilYaw);
-            if (event.overheated) port_.showMessage("Overheated");
         } else if (event.check != gun::ShotCheck::Ok && !gun::isReloading(runtime.reload().type)) {
             report.note = std::string("trigger: ") + describe(event.check);
         }

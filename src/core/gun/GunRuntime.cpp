@@ -2,11 +2,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "gun/AttachmentEffects.h"
 
 namespace tacz::gun {
 namespace {
+
+// Avoid undefined float-to-integer conversion or signed addition on malformed packs.
+int64_t reloadMillis(float seconds) {
+    if (!std::isfinite(seconds) || seconds < 0) return 0;
+    constexpr auto limit = std::numeric_limits<int64_t>::max() / 4;
+    float const ms = seconds * 1000.f;
+    return !std::isfinite(ms) || static_cast<double>(ms) >= static_cast<double>(limit)
+        ? limit : static_cast<int64_t>(ms);
+}
+int64_t saturatingAdd(int64_t start, int64_t duration) {
+    return start > std::numeric_limits<int64_t>::max() - duration
+        ? std::numeric_limits<int64_t>::max() : start + duration;
+}
 
 // InaccuracyModifier treats heat as an inaccuracy multiplier on top of the state value.
 // TACZ applies it as a maximum of the two (a hot gun never becomes more accurate).
@@ -135,10 +149,9 @@ bool GunRuntime::startReload(int64_t nowMs) {
 
     bool empty = availableRounds(data.bolt.value_or(pack::Bolt::OpenBolt), held_->ammo) < 1;
     float seconds = empty ? data.reload.feed.empty : data.reload.feed.tactical;
-    if (!std::isfinite(seconds) || seconds < 0) seconds = 0;
     held_->reload.type      = empty ? ReloadStateType::EmptyFeeding : ReloadStateType::TacticalFeeding;
-    held_->reload.countDown = static_cast<int64_t>(seconds * 1000.f);
-    held_->reloadEndsMs     = nowMs + held_->reload.countDown;
+    held_->reload.countDown = reloadMillis(seconds);
+    held_->reloadEndsMs     = saturatingAdd(nowMs, held_->reload.countDown);
     return true;
 }
 
@@ -179,21 +192,30 @@ bool GunRuntime::tick(int64_t nowMs, bool inWater) {
             break;
         }
         if (isReloadFinishing(held.reload.type)) {
-            held.ammo.magazine = magazineCapacity();
-            held.ammo.barrel   = true;
             held.reload        = {};
             held.reloadEndsMs  = -1;
             reloadFinished     = true;
             break;
         }
-        // Feeding finished: begin the finishing phase, measured from the end of feeding.
-        bool empty = isReloadingEmpty(held.reload.type);
-        float seconds = empty ? data.reload.cooldown.empty : data.reload.cooldown.tactical;
-        if (!std::isfinite(seconds) || seconds < 0) seconds = 0;
-        held.reload.type      = empty ? ReloadStateType::EmptyFinishing
-                                      : ReloadStateType::TacticalFinishing;
-        held.reload.countDown = static_cast<int64_t>(seconds * 1000.f);
-        held.reloadEndsMs += held.reload.countDown;
+        // Both pack times are measured from reload start, not consecutive phase
+        // durations. The default TACZ logic feeds at the first boundary and keeps
+        // the gun locked until the cooldown boundary. Reserve inventory is not yet
+        // wired: this host model still assumes the full requested amount is available.
+        bool const empty = isReloadingEmpty(held.reload.type);
+        auto const bolt = data.bolt.value_or(pack::Bolt::OpenBolt);
+        held.ammo.magazine = magazineCapacity();
+        if (empty && bolt != pack::Bolt::OpenBolt && held.ammo.magazine > 0) {
+            --held.ammo.magazine;
+            held.ammo.barrel = true;
+        }
+        float feed = empty ? data.reload.feed.empty : data.reload.feed.tactical;
+        float finish = empty ? data.reload.cooldown.empty : data.reload.cooldown.tactical;
+        auto const feedMs = reloadMillis(feed);
+        auto const finishMs = reloadMillis(finish);
+        held.reload.type = empty ? ReloadStateType::EmptyFinishing
+                                 : ReloadStateType::TacticalFinishing;
+        held.reload.countDown = std::max<int64_t>(0, finishMs - feedMs);
+        held.reloadEndsMs = saturatingAdd(held.reloadEndsMs, held.reload.countDown);
     }
 
     (void)inWater;
@@ -202,6 +224,18 @@ bool GunRuntime::tick(int64_t nowMs, bool inWater) {
 
 ShotEvent GunRuntime::tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
     PlayerGunContext const& context) {
+    return shootRound(eyePosition, direction, context, std::nullopt);
+}
+
+ShotEvent GunRuntime::tryBurstFollowUp(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
+    PlayerGunContext const& context, float preparedInaccuracy) {
+    if (!held_ || held_->fireMode != FireMode::Burst || !std::isfinite(preparedInaccuracy) ||
+        preparedInaccuracy < 0) return {};
+    return shootRound(eyePosition, direction, context, preparedInaccuracy);
+}
+
+ShotEvent GunRuntime::shootRound(glm::dvec3 const& eyePosition, glm::dvec3 const& direction,
+    PlayerGunContext const& context, std::optional<float> burstInaccuracy) {
     ShotEvent event;
     if (!held_) {
         event.check = ShotCheck::NoAmmo;
@@ -219,7 +253,7 @@ ShotEvent GunRuntime::tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& 
         return event;
     }
 
-    if (held.heat.locked) {
+    if (!burstInaccuracy && held.heat.locked) {
         event.overheated = true;
         event.check      = ShotCheck::NoAmmo;
         return event;
@@ -227,14 +261,14 @@ ShotEvent GunRuntime::tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& 
 
     // Trigger cooldown is checked before the ammo path so a held trigger does not
     // consume a round every tick.
-    auto cooldown = clientCooldownMs(data, held.fireMode, context.nowMs, held.lastShotMs,
+    auto cooldown = burstInaccuracy ? 0 : clientCooldownMs(data, held.fireMode, context.nowMs, held.lastShotMs,
         held.heat.amount, attachmentRpm());
     if (cooldown > 0) {
         event.cooldownMs = cooldown;
         return event;
     }
 
-    auto check = prepareShot(bolt, held.ammo);
+    auto check = burstInaccuracy ? ShotCheck::Ok : prepareShot(bolt, held.ammo);
     event.check = check;
     if (check != ShotCheck::Ok) {
         return event;
@@ -248,7 +282,8 @@ ShotEvent GunRuntime::tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& 
     event.fired          = true;
     event.magazineAfter  = held.ammo.magazine;
 
-    // Heat accrues per trigger pull and raises inaccuracy / lowers rpm.
+    // A burst captures inaccuracy before heat is applied to its first cycle.
+    float const preparedHeat = held.heat.amount;
     if (data.heat) {
         addShotHeat(*data.heat, held.heat);
         held.lastHeatMs = context.nowMs;
@@ -256,7 +291,7 @@ ShotEvent GunRuntime::tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& 
 
     auto const type     = inaccuracyType(context.aiming, context.sneaking, context.speedPerTick, context.crawling);
     auto const base     = inaccuracy(data, held.fireMode, type);
-    event.inaccuracy    = heatAdjustedInaccuracy(data, base, held.heat.amount);
+    event.inaccuracy    = burstInaccuracy.value_or(heatAdjustedInaccuracy(data, base, preparedHeat));
     event.overheated    = held.heat.locked;
 
     // Fire the pellets.
@@ -283,7 +318,7 @@ ShotEvent GunRuntime::tryShoot(glm::dvec3 const& eyePosition, glm::dvec3 const& 
     // Recoil, sampled on the shot's time position of the recoil curve.
     applyRecoil(event.recoilPitch, event.recoilYaw, held.fireMode);
 
-    held.lastShotMs  = context.nowMs;
+    if (!burstInaccuracy) held.lastShotMs = context.nowMs;
     event.cooldownMs = triggerIntervalMs(data, held.fireMode, held.heat.amount, attachmentRpm());
 
     // A closed-bolt gun that emptied its magazine needs a reload before the next shot;

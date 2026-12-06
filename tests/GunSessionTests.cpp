@@ -227,7 +227,8 @@ TEST_CASE("An empty magazine reloads and refills") {
     now += 10'000;
     auto after = session.tick(now, fixture.idle());
     CHECK(after.finishedReload);
-    CHECK(session.runtime()->ammo().magazine == capacity);
+    CHECK(session.runtime()->ammo().magazine == capacity - 1);
+    CHECK(session.runtime()->ammo().barrel);
 }
 
 TEST_CASE("Putting the gun away clears the session but keeps the bullets flying") {
@@ -339,6 +340,100 @@ TEST_CASE("losing or acquiring a selected-slot token causes a conservative rebin
     CHECK(session.tick(50, fixture.idle()).note.find("holding") != std::string::npos);
     fixture.port.slot.reset();
     CHECK(session.tick(100, fixture.idle()).note.find("holding") != std::string::npos);
+}
+
+TEST_CASE("burst gun fires scheduled follow-up rounds after the trigger is released") {
+    Fixture fixture;
+    fixture.port.held = tacz::pack::ResourceId{"tacz", "b93r"};
+    fixture.port.nbt = {{"magazine", 10}, {"chambered", true},
+                        {"fire_mode", static_cast<int>(tacz::pack::FireMode::Burst)}};
+    GunSession session(fixture.port, fixture.registry);
+    auto first = session.tick(0, fixture.trigger());
+    REQUIRE(first.fired);
+    REQUIRE(session.runtime()->data().burst.count == 3);
+    auto period = gun::burstShootIntervalMs(session.runtime()->data());
+    REQUIRE(period > 0);
+    CHECK_FALSE(session.tick(period, fixture.idle()).fired);
+    auto second = session.tick(period + 1, fixture.idle());
+    CHECK(second.fired);
+    auto third = session.tick(period * 2 + 1, fixture.idle());
+    CHECK(third.fired);
+    CHECK(fixture.port.nbt["magazine"] == 7);
+    CHECK(fixture.port.sounds == 3);
+    CHECK_FALSE(session.tick(period * 3 + 1, fixture.idle()).fired);
+}
+
+TEST_CASE("a delayed tick catches up burst rounds and stops when ammo runs out") {
+    Fixture fixture;
+    fixture.port.held = tacz::pack::ResourceId{"tacz", "b93r"};
+    fixture.port.nbt = {{"magazine", 1}, {"chambered", true},
+                        {"fire_mode", static_cast<int>(tacz::pack::FireMode::Burst)}};
+    GunSession session(fixture.port, fixture.registry);
+    REQUIRE(session.tick(0, fixture.trigger()).fired);
+    auto late = session.tick(1000, fixture.idle());
+    CHECK(late.fired);
+    CHECK(late.projectilesSpawned == 1);
+    CHECK(fixture.port.sounds == 2);
+    CHECK(fixture.port.nbt["magazine"] == 0);
+    CHECK(fixture.port.nbt["chambered"] == false);
+    CHECK_FALSE(session.tick(2000, fixture.idle()).fired);
+}
+
+TEST_CASE("a gun or slot change cancels pending burst rounds") {
+    Fixture fixture;
+    fixture.port.held = tacz::pack::ResourceId{"tacz", "b93r"};
+    fixture.port.slot = 1;
+    GunSession session(fixture.port, fixture.registry);
+    REQUIRE(session.tick(0, fixture.trigger()).fired);
+    fixture.port.slot = 2;
+    fixture.port.nbt = {{"magazine", 10}, {"chambered", true}};
+    CHECK_FALSE(session.tick(1000, fixture.idle()).fired);
+    CHECK(fixture.port.nbt["magazine"] == 10);
+    REQUIRE(session.tick(2000, fixture.trigger()).fired);
+    fixture.port.held.reset();
+    CHECK_FALSE(session.tick(3000, fixture.idle()).fired);
+    CHECK(fixture.port.sounds == 2);
+}
+
+TEST_CASE("pending burst rejects reload and mode changes until finished") {
+    Fixture fixture;
+    fixture.port.held = tacz::pack::ResourceId{"tacz", "b93r"};
+    fixture.port.nbt = {{"magazine", 10}, {"chambered", true},
+                        {"fire_mode", static_cast<int>(tacz::pack::FireMode::Burst)}};
+    GunSession session(fixture.port, fixture.registry);
+    REQUIRE(session.tick(0, fixture.trigger()).fired);
+    auto actions = fixture.idle(); actions.reload = true; actions.fireSelect = true;
+    auto result = session.tick(10, actions);
+    CHECK_FALSE(result.startedReload);
+    CHECK(session.runtime()->fireMode() == tacz::pack::FireMode::Burst);
+    auto finish = session.tick(1000, fixture.idle());
+    CHECK(finish.projectilesSpawned == 2);
+    CHECK(session.tick(1050, actions).startedReload);
+}
+
+TEST_CASE("externally changing fire mode cancels pending burst rounds") {
+    Fixture fixture;
+    fixture.port.held = tacz::pack::ResourceId{"tacz", "b93r"};
+    GunSession session(fixture.port, fixture.registry);
+    REQUIRE(session.tick(0, fixture.trigger()).fired);
+    fixture.port.nbt["fire_mode"] = static_cast<int>(tacz::pack::FireMode::Semi);
+    CHECK_FALSE(session.tick(1000, fixture.idle()).fired);
+    CHECK(fixture.port.sounds == 1);
+}
+
+TEST_CASE("continuous burst restarts after its trigger cooldown while held") {
+    Fixture fixture;
+    fixture.port.held = tacz::pack::ResourceId{"tacz", "scar_l"};
+    fixture.port.nbt = {{"magazine", 20}, {"chambered", true},
+                        {"fire_mode", static_cast<int>(tacz::pack::FireMode::Burst)}};
+    GunSession session(fixture.port, fixture.registry);
+    REQUIRE(session.tick(0, fixture.trigger()).fired);
+    REQUIRE(session.runtime()->data().burst.continuousShoot);
+    auto finish = session.tick(200, fixture.trigger());
+    CHECK(finish.projectilesSpawned == 2);
+    CHECK_FALSE(session.tick(400, fixture.trigger()).fired);
+    CHECK(session.tick(500, fixture.trigger()).fired);
+    CHECK(fixture.port.sounds == 4);
 }
 
 #endif // TACZ_GUNPACK_DIR
