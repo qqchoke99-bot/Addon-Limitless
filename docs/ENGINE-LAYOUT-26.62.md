@@ -92,3 +92,20 @@ g++ -O2 -std=c++20 -I src scripts/re/check_client_probe.cpp \
 ```
 
 It has not yet been tested in the Android process or on a device.
+
+### Independent indirect call site
+
+The primary ClientInstance slot 33 (`0x9b7f744`) provides an additional indirect
+call-site check. It loads `x9 = [x0]`, then `x9 = [x9, #0xf8]` and calls it with the
+original receiver in `x0`. It checks the result in `x0` for null and, if non-null,
+loads a virtual method at result-vtable offset `0x7a8`; the caller passes its own
+hidden aggregate return pointer in `x8` to that next method. This supports slot 31
+being a nullable pointer-returning virtual on the ClientInstance receiver. The
+LocalPlayer primary vtable's slot 245 (`0x7a8 / 8`) is `0xaf68398`, which writes an
+aggregate through `x8`, consistent with that call shape. This is useful corroboration,
+not a proof that the result is always LocalPlayer or that a borrowed pointer remains
+valid across ticks.
+
+The Android tick hook also reports whether the live receiver's primary vptr matches
+the diagnostic address point. It only reads the pointer and makes **no** candidate
+method calls. A successful offline check does not predict what a device will report.

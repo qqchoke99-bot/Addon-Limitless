@@ -85,3 +85,14 @@ TEST_CASE("client probe de-duplicates overlapping mappings") {
     f.ranges.push_back(f.ranges[0]);
     CHECK(probeClientVtables(f.view(), f.update()).size() == 1);
 }
+
+TEST_CASE("live receiver vptr diagnostic compares only the primary pointer") {
+    Fixture f;
+    auto found = probeClientVtables(f.view(), f.update());
+    REQUIRE(found.size() == 1);
+    std::uintptr_t receiver[2] = {found[0].addressPoint, 0x1234};
+    CHECK(clientVptrMatches(receiver, found[0].addressPoint));
+    CHECK_FALSE(clientVptrMatches(receiver, found[0].addressPoint + sizeof(std::uintptr_t)));
+    CHECK_FALSE(clientVptrMatches(nullptr, found[0].addressPoint));
+    CHECK_FALSE(clientVptrMatches(receiver, 0));
+}

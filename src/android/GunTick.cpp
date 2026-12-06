@@ -9,6 +9,7 @@
 #include "android/AndroidEnginePort.h"
 #include "android/Bridge.h"
 #include "android/ClientInstance.h"
+#include "android/ClientVtableProbe.h"
 #include "android/EnginePorts.h"
 #include "android/GunButtons.h"
 #include "android/GunSession.h"
@@ -27,6 +28,8 @@ struct GunTickState {
     GunTickReport                        report;
     std::uint64_t                        ticks = 0;
     bool                                 inputsRegistered = false;
+    std::uintptr_t                       clientAddressPoint = 0;
+    void*                                lastProbedClient = nullptr;
 
     static GunTickState& instance() {
         static GunTickState state;
@@ -81,6 +84,7 @@ void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry cons
             if (range->executable) image.executableSize = range->size();
         }
         auto const vtable = resolveClientInstanceVtable(*module, clientUpdateAddress());
+        state.clientAddressPoint = vtable.addressPoint;
         if (vtable.resolved) {
             image.vtableOrigin   = vtable.origin;
             image.getRegion      = vtable.getRegion;
@@ -103,6 +107,15 @@ void onClientTick(void* clientInstance) {
     if (state.session == nullptr) return;
 
     ++state.ticks;
+    // The receiver is live here: it was just passed to the original update hook. Check
+    // only its primary vptr, and only once per new receiver; do not call candidate slots.
+    if (clientInstance && clientInstance != state.lastProbedClient && state.clientAddressPoint) {
+        state.lastProbedClient = clientInstance;
+        bool const matches = clientVptrMatches(clientInstance, state.clientAddressPoint);
+        if (state.logger) state.logger->info(
+            "TaCZ: live ClientInstance vptr {} diagnostic anchor; accessor calls remain disabled",
+            matches ? "matches" : "does not match");
+    }
     state.port->setClientInstance(clientInstance);
 
     auto input = liveInput().consume();

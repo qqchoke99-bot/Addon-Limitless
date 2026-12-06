@@ -80,4 +80,10 @@ std::vector<ClientVtableCandidate> probeClientVtables(
     }
     return result;
 }
+bool clientVptrMatches(void const* liveReceiver, std::uintptr_t addressPoint) {
+    if (!liveReceiver || !addressPoint) return false;
+    std::uintptr_t vptr = 0;
+    std::memcpy(&vptr, liveReceiver, sizeof(vptr));
+    return vptr == addressPoint;
+}
 } // namespace tacz::android

@@ -27,4 +27,9 @@ inline constexpr std::size_t kClientCandidateSlot31 = 31;
 [[nodiscard]] std::vector<ClientVtableCandidate> probeClientVtables(
     MemoryView const& memory, std::uintptr_t updateAddress);
 
+// Called only while the engine has handed us a live ClientInstance receiver on the
+// update hook. It reads the primary vptr but never dereferences it or calls a method.
+// Callers must guarantee the receiver itself is readable for one pointer word.
+[[nodiscard]] bool clientVptrMatches(void const* liveReceiver, std::uintptr_t addressPoint);
+
 } // namespace tacz::android
