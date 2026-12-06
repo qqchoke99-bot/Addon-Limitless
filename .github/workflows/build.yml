@@ -185,8 +185,11 @@ jobs:
           fi
           echo "--- undefined symbols (demangled):"
           cat build/android/undefined.txt
-          if grep -q "std::" build/android/undefined.txt; then
-            echo "::error::libtacz_android.so has unresolved std:: symbols"
+          # Only symbols *owned by* std are libc++ dependencies. Preloader API
+          # symbols such as registerKeyCallback(std::function<...>) legitimately
+          # mention std in their parameter types and must not be rejected here.
+          if grep -E '^[[:space:]]*U[[:space:]]+(std::|typeinfo for std::|typeinfo name for std::|vtable for std::|VTT for std::|non-virtual thunk to std::)' build/android/undefined.txt > build/android/unresolved-stdlib.txt; then
+            while IFS= read -r symbol; do echo "::error::Unresolved libc++ symbol: $symbol"; done < build/android/unresolved-stdlib.txt
             exit 1
           fi
           echo "OK: no libc++_shared dependency, no unresolved std:: symbols"
