@@ -28,6 +28,7 @@ namespace gun = tacz::gun;
 struct FakePort final : EnginePort {
     std::optional<tacz::pack::ResourceId> held;
     nlohmann::json                        nbt = nlohmann::json::object();
+    std::optional<std::uint64_t>           slot;
     glm::dvec3                            eye { 0, 1.6, 0 };
     glm::dvec3                            look { 0, 0, 1 };
     std::vector<gun::CandidateEntity>     entities;
@@ -45,6 +46,7 @@ struct FakePort final : EnginePort {
     std::vector<gun::EntityHit> hits;
 
     std::optional<tacz::pack::ResourceId> heldGun() override { return held; }
+    std::optional<std::uint64_t> heldGunSlot() override { return slot; }
     nlohmann::json heldGunNbt() override { return nbt; }
     void storeHeldGunNbt(nlohmann::json const& value) override { nbt = value; }
 
@@ -310,6 +312,33 @@ TEST_CASE("empty gun does not auto-reload when the setting is disabled") {
     CHECK_FALSE(result.startedReload);
     CHECK_FALSE(session.tick(1000, fixture.trigger()).startedReload);
     CHECK_FALSE(session.tick(2000, fixture.idle()).startedReload);
+}
+
+TEST_CASE("switching slots with the same gun id rebinds state and clears trigger latch") {
+    Fixture fixture;
+    fixture.port.slot = 0;
+    fixture.port.nbt = {{"fire_mode", static_cast<int>(tacz::pack::FireMode::Semi)},
+                        {"magazine", 8}, {"chambered", true}};
+    GunSession session(fixture.port, fixture.registry);
+    REQUIRE(session.tick(0, fixture.trigger()).fired);
+    CHECK_FALSE(session.tick(1000, fixture.trigger()).fired);
+    fixture.port.slot = 1;
+    fixture.port.nbt = {{"fire_mode", static_cast<int>(tacz::pack::FireMode::Semi)},
+                        {"magazine", 3}, {"chambered", true}, {"owner", "other stack"}};
+    auto result = session.tick(2000, fixture.trigger());
+    CHECK(result.fired);
+    CHECK(fixture.port.nbt.at("magazine") == 2);
+    CHECK(fixture.port.nbt.at("owner") == "other stack");
+}
+
+TEST_CASE("losing or acquiring a selected-slot token causes a conservative rebind") {
+    Fixture fixture;
+    GunSession session(fixture.port, fixture.registry);
+    REQUIRE(session.tick(0, fixture.idle()).note.find("holding") != std::string::npos);
+    fixture.port.slot = 3;
+    CHECK(session.tick(50, fixture.idle()).note.find("holding") != std::string::npos);
+    fixture.port.slot.reset();
+    CHECK(session.tick(100, fixture.idle()).note.find("holding") != std::string::npos);
 }
 
 #endif // TACZ_GUNPACK_DIR

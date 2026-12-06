@@ -27,6 +27,7 @@ bool GunSession::bindHeldGun(tacz::pack::ResourceId const& id, nlohmann::json co
     TickReport& report) {
     runtime_.reset();
     boundGun_.reset();
+    boundSlot_.reset();
     lastStoredState_.reset();
     lastShotSucceeded_ = false;
     auto const* entry = packs_.gun(id);
@@ -52,6 +53,7 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
             // Switching away from the gun commits its state and clears the session.
             runtime_.reset();
             boundGun_.reset();
+            boundSlot_.reset();
             lastStoredState_.reset();
             lastShotSucceeded_ = false;
             report.note = "put the gun away";
@@ -60,11 +62,13 @@ TickReport GunSession::tick(std::int64_t nowMs, SessionInput const& input) {
         return report;
     }
 
-    if (!boundGun_ || !(*boundGun_ == *held)) {
+    auto const slot = port_.heldGunSlot();
+    if (!boundGun_ || !(*boundGun_ == *held) || slot != boundSlot_) {
         if (!bindHeldGun(*held, port_.heldGunNbt(), report)) {
             stepProjectiles(report);
             return report;
         }
+        boundSlot_ = slot;
     }
 
     auto& runtime = *runtime_;

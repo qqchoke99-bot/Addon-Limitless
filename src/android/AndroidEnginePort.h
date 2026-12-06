@@ -1,9 +1,9 @@
 // The device implementation of `EnginePort`.
 //
 // Every method is a call through `EngineCallTable`. Calls whose entry point was not
-// resolved log once and then do nothing, so the session keeps running (the gun still
-// fires, the ammo still counts) even when a service is missing — which is what happens
-// until each offset is verified on the device.
+// resolved log once and then do nothing. Held-gun detection is not implemented, so
+// production guns do not currently fire or consume ammo on Android. Engine addresses,
+// object lifetimes and authoritative inventory writes need device verification.
 
 #pragma once
 
@@ -52,7 +52,7 @@ public:
     void setLocalPlayerForTest(void* player) { localPlayer_ = player; }
     void setEyeAndLook(glm::dvec3 eye, glm::dvec3 look) { eye_ = eye; look_ = look; }
     [[nodiscard]] void const* resolvedPlayer() const { return localPlayer_; }
-    [[nodiscard]] void const* resolvedLevel() const { return region_; }
+    [[nodiscard]] void const* resolvedLevel() const { return region_; } // legacy test name: BlockSource, not Level
 
     void spawnProjectile(gun::ProjectileSpec const& spec, std::uint64_t owner) override;
     void damageEntity(gun::EntityHit const& hit, std::uint64_t owner) override;

@@ -17,7 +17,10 @@ results below refer to older builds, not the current commit. The latest correcti
 ELF relocation analysis is documented in `ENGINE-LAYOUT-26.62.md`.
 
 The host-side session now preserves unrelated item metadata, latches semi-auto pulls,
-selects the display's shoot sound, and consumes thread-safe input snapshots. The
+selects the display's shoot sound, consumes thread-safe input snapshots, and can rebind
+when a future engine adapter supplies a selected-slot token. Pure host-tested helpers
+map generated item identifiers and TaCZ gun-state fields, rejecting ambiguous identifiers
+and malformed values; they do not yet read or write Bedrock ItemStack/NBT objects. The
 `hold_to_aim` and `auto_reload` settings are wired to input/session policy. Burst
 follow-up rounds, ammunition inventory authority, real held-item detection and actual
 sound/projectile output are still missing, so these changes do not establish parity.
@@ -184,7 +187,7 @@ coverage is not a claim of full parity or exhaustive testing.
 | M | Portable part (done, host-tested) | Engine part (remaining) |
 |---|---|---|
 | M4 view-model | — | RenderDragon draw: gun geometry + skeleton from `pack/GunAnimations`, ADS FOV |
-| M5 shooting | `gun/GunRuntime` (magazine/chamber, trigger cooldown, fire modes, heat, reload timers, recoil, spread) + `android/GunSession` tick loop | feed `SessionInput` from `pl::input`; implement `EnginePort` |
+| M5 shooting | `gun/GunRuntime` (magazine/chamber, trigger cooldown, fire modes, heat, reload timers, recoil, spread) + `android/GunSession` tick loop and registered input | validate input on device; implement `EnginePort`, native inventory, burst and authority |
 | M6 ballistics | `gun/Ballistics` (flight, damage table, headshots, pierce, blocker, water, expiry) + `model/BulletHole` | spawn/sync the projectile entity or draw the tracer |
 | M7 attachments | `gun/Refit` local install/unload with the server's guards; `AttachmentVariants` UI lists; `RefitProtocol` for multiplayer | the refit screen itself |
 | M8 world content | `pack/WorkbenchData`, `gun/WorkbenchCraft`, `model/*` | the three block entities |

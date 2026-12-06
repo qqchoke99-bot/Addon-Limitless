@@ -34,6 +34,10 @@ public:
     // The gun in the player's main hand, resolved to a pack entry. Nullopt when the
     // held item is not a TaCZ gun.
     virtual std::optional<tacz::pack::ResourceId> heldGun() = 0;
+    // Stable selected inventory-slot identity, scoped to the current player/world.
+    // Empty means the bridge cannot provide one yet; it must never invent a value.
+    // A slot token does not distinguish replacement of a stack in the same slot.
+    virtual std::optional<std::uint64_t> heldGunSlot() { return std::nullopt; }
     // The held gun's NBT (ammo, heat, attachments); may be empty.
     virtual nlohmann::json heldGunNbt() = 0;
     virtual void storeHeldGunNbt(nlohmann::json const& nbt) = 0;
@@ -87,6 +91,7 @@ private:
     tacz::pack::GunPackRegistry const& packs_;
     std::unique_ptr<gun::GunRuntime>  runtime_;
     std::optional<tacz::pack::ResourceId> boundGun_;
+    std::optional<std::uint64_t>       boundSlot_;
     std::vector<gun::BallisticProjectile> projectiles_;
     std::uint64_t                     shotCounter_ = 0;
     bool                              aiming_      = false;

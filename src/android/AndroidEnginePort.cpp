@@ -101,9 +101,8 @@ std::uint64_t AndroidEnginePort::localPlayerId() {
 }
 
 std::optional<gun::BlockHit> AndroidEnginePort::clipBlocks(glm::dvec3 from, glm::dvec3 to) {
-    // The clip call is a Level member and is not anchored yet, so a bullet currently
-    // travels through terrain until it expires. Returning nullopt here is what keeps the
-    // ballistic step honest instead of inventing a hit.
+    // No verified block-clip implementation is connected. A region is a BlockSource,
+    // not a Level; returning nullopt here is a stub, not proof that the path is clear.
     if (region() == nullptr || !ready(EngineCall::ClipBlocks)) return std::nullopt;
     (void)from;
     (void)to;
