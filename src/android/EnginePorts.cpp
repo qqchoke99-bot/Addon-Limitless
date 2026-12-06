@@ -7,21 +7,6 @@
 namespace tacz::android {
 namespace {
 
-// ClientInstance vtable slots verified against the 1.26.62.01_RC0 AArch64 image.
-// Slot 24 is `update` (the anchor that locates the vtable itself), 30 and 31 sit right
-// after it. Reading a slot is only allowed inside a readable mapping of the module, so a
-// vtable pointer that points somewhere unexpected resolves to nothing instead of faulting.
-struct KnownSlot {
-    EngineCall  call;
-    std::size_t slot;
-    char const* evidence;
-};
-
-constexpr std::array<KnownSlot, 2> kKnownSlots{{
-    { EngineCall::GetLocalPlayer, 31, "ClientInstance vtable slot 31" },
-    { EngineCall::GetRegion,      30, "ClientInstance vtable slot 30" },
-}};
-
 // Extra RVAs that were verified directly against the image (not through the vtable).
 // Empty for now: everything else has to be derived the same way before it may be called.
 struct KnownRva {
@@ -31,14 +16,6 @@ struct KnownRva {
 };
 
 constexpr std::array<KnownRva, 0> kKnownRvas{};
-
-std::uintptr_t readSlot(EngineImage const& image, std::size_t slot) {
-    auto const address = image.vtableAddressPoint + slot * sizeof(std::uintptr_t);
-    if (!image.readable(address, sizeof(std::uintptr_t))) return 0;
-    std::uintptr_t value = 0;
-    std::memcpy(&value, reinterpret_cast<void const*>(address), sizeof(value));
-    return value;
-}
 
 } // namespace
 
@@ -88,24 +65,19 @@ EngineCallReport resolveEngineCalls(EngineImage const& image, EngineCallTable& t
         report.detail = "the engine image is not mapped executably; nothing resolved";
     }
 
-    // Vtable slots: absolute, and only trusted when the anchor is known. The anchor
-    // itself was produced by locating the slot that holds `update`, so it must point
-    // inside the image.
-    if (image.hasVtable()) {
-        for (auto const& known : kKnownSlots) {
-            auto const slot = readSlot(image, known.slot);
-            if (slot != 0) table.set(known.call, slot);
+    // The two accessors arrive already resolved by the table reader (`ClientInstance.cpp`),
+    // which validated each record against the image's executable ranges. They are only
+    // accepted here when they actually point into executable code: an accessor that points
+    // at data is called as a function elsewhere and kills the process.
+    auto const accept = [&image](std::uintptr_t address) {
+        if (address == 0) return false;
+        if (image.executableSize != 0 && image.base != 0) {
+            return address >= image.base && address < image.base + image.executableSize;
         }
-    } else if (image.vtableAddressPoint != 0) {
-        report.detail = "the ClientInstance vtable anchor is unreadable; slots not resolved";
-    }
-
-    // The receiver offsets are only useful once the client instance exists, and only
-    // when the vtable that carries slots 30/31 was actually found.
-    if (image.hasVtable() && image.clientInstanceToLevel != 0) {
-        table.setOffset(EngineCall::GetLocalPlayer, image.clientInstanceToLevel);
-        table.setOffset(EngineCall::GetRegion, image.clientInstanceToLevel);
-    }
+        return true;
+    };
+    if (accept(image.getRegion)) table.set(EngineCall::GetRegion, image.getRegion);
+    if (accept(image.getLocalPlayer)) table.set(EngineCall::GetLocalPlayer, image.getLocalPlayer);
 
     // RVAs: guarded by the executable size, so an offset that does not belong to this
     // build cannot be called.

@@ -1,9 +1,10 @@
-// The Android EnginePort's offset path.
+// The Android EnginePort.
 //
-// The port has two ways to reach the level and the local player: the resolved vtable
-// entry points, and — when those are not anchored yet — the exact field offsets the
-// engine's own slot-30/31 helpers read. This test drives the second path with a fake
-// ClientInstance, which is the only way to check the arithmetic without a device.
+// The port reaches the level and the local player only through the accessors the vtable
+// reader resolved (records 14 and 15 of the ClientInstance table). There is no offset
+// fallback: an earlier version read `this+0x240` by hand and ended up calling through a
+// `.data.rel.ro` token. These tests drive the accessor path with a fake ClientInstance,
+// which is the only way to check it without a device.
 
 #include <doctest/doctest.h>
 
@@ -24,37 +25,34 @@ pl::log::Logger& logger() {
     return instance;
 }
 
-// A client instance whose only meaningful field is the one the engine's accessors read.
+// A client instance is opaque to the port: it only ever hands the pointer to the
+// resolved accessors, so a fake is just a stable address.
 struct FakeClientInstance {
-    std::array<std::uint8_t, 0x260> bytes{};
-    void*                           level = nullptr;
-
-    FakeClientInstance() {
-        level = reinterpret_cast<void*>(0x1234);
-        std::memcpy(bytes.data() + android::AndroidEnginePort::kClientInstanceToLevel,
-            &level, sizeof(level));
-    }
+    int marker = 0;
 };
 
 } // namespace
 
-TEST_CASE("the port reads the level through the verified client-instance offset") {
+TEST_CASE("the level comes from the resolved accessor, called with the client instance") {
     FakeClientInstance client;
     tacz::pack::GunPackRegistry packs;
     android::EngineCallTable calls;
-    calls.setOffset(android::EngineCall::GetRegion, 0x240);
+    // Stand in for record client_slot::Region: return a fixed pointer.
+    static void* const level = reinterpret_cast<void*>(0x1234);
+    static auto const getRegion = +[](void*) -> void* { return level; };
+    calls.set(android::EngineCall::GetRegion,
+        reinterpret_cast<std::uintptr_t>(getRegion));
 
     android::AndroidEnginePort port(calls, &client, packs, logger());
-    // No vtable entry point is available, so this exercises the offset fallback alone.
     port.setClientInstance(&client);
     CHECK(port.clipBlocks({ 0, 0, 0 }, { 1, 0, 0 }) == std::nullopt);
-    CHECK(port.resolvedLevel() == client.level);
+    CHECK(port.resolvedLevel() == level);
 }
 
 TEST_CASE("an unanchored port resolves nothing and does not fabricate a level") {
     FakeClientInstance client;
     tacz::pack::GunPackRegistry packs;
-    android::EngineCallTable calls;   // empty: nothing resolved, no offsets
+    android::EngineCallTable calls;   // empty: nothing resolved
 
     android::AndroidEnginePort port(calls, &client, packs, logger());
     CHECK(port.heldGun() == std::nullopt);
@@ -63,6 +61,7 @@ TEST_CASE("an unanchored port resolves nothing and does not fabricate a level") 
     CHECK(port.eyePosition() == glm::dvec3{ 0, 0, 0 });
     CHECK(port.lookDirection() == glm::dvec3{ 0, 0, 1 });
     CHECK(port.resolvedLevel() == nullptr);
+    CHECK(port.resolvedPlayer() == nullptr);
 }
 
 TEST_CASE("changing the client instance clears the cached level and player") {
@@ -70,18 +69,26 @@ TEST_CASE("changing the client instance clears the cached level and player") {
     FakeClientInstance second;
     tacz::pack::GunPackRegistry packs;
     android::EngineCallTable calls;
-    calls.setOffset(android::EngineCall::GetRegion, 0x240);
+    static int  firstLevel = 1;
+    static int  secondLevel = 2;
+    static auto const firstAddress = reinterpret_cast<void*>(&first);
+    // The accessor returns a different level for each client instance.
+    static auto const getRegion = +[](void* self) -> void* {
+        return self == firstAddress ? static_cast<void*>(&firstLevel)
+                                    : static_cast<void*>(&secondLevel);
+    };
+    calls.set(android::EngineCall::GetRegion, reinterpret_cast<std::uintptr_t>(getRegion));
 
     android::AndroidEnginePort port(calls, &first, packs, logger());
     port.setClientInstance(&first);
     (void)port.clipBlocks({ 0, 0, 0 }, { 1, 0, 0 });
-    REQUIRE(port.resolvedLevel() == first.level);
+    REQUIRE(port.resolvedLevel() == &firstLevel);
 
     // A world change hands us a different client instance; the old level must not linger.
     port.setClientInstance(&second);
     CHECK(port.resolvedLevel() == nullptr);
     (void)port.clipBlocks({ 0, 0, 0 }, { 1, 0, 0 });
-    CHECK(port.resolvedLevel() == second.level);
+    CHECK(port.resolvedLevel() == &secondLevel);
 }
 
 TEST_CASE("each missing call is reported once") {

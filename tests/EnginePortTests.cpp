@@ -17,32 +17,24 @@ using namespace tacz::android;
 
 namespace {
 
-// A fake vtable: readable slots, with the two anchored entries filled in.
+// An image whose two accessors are already resolved by the vtable reader.
 struct FakeImage {
-    std::vector<std::uintptr_t> slots = std::vector<std::uintptr_t>(64, 0);
-    std::vector<MemoryRange>    ranges;
-    EngineImage                 image;
+    EngineImage image;
 
     FakeImage() {
-        slots[30] = 0x11110000;   // GetRegion
-        slots[31] = 0x22220000;   // GetLocalPlayer
         image.base                 = 0x7000000000;
-        image.executableSize       = 0x1000;
+        image.executableSize       = 0x100000;
         image.hasExecutableMapping = true;
-        image.vtableAddressPoint   = reinterpret_cast<std::uintptr_t>(slots.data());
-
-        auto const start = reinterpret_cast<std::uintptr_t>(slots.data());
-        ranges.push_back(MemoryRange{ start, start + slots.size() * sizeof(std::uintptr_t), 0,
-            true, false, false, "libminecraftpe.so" });
-        image.ranges     = ranges.data();
-        image.rangeCount = ranges.size();
+        // Both accessors sit inside base..base+executableSize.
+        image.getRegion      = image.base + 0x1000;
+        image.getLocalPlayer = image.base + 0x2000;
     }
 };
 
 } // namespace
 
 TEST_CASE("an unmapped image resolves nothing") {
-    EngineImage image;             // base == 0, no executable mapping, no vtable
+    EngineImage image;             // base == 0, no executable mapping, no accessors
     EngineCallTable table;
     auto const report = resolveEngineCalls(image, table);
 
@@ -51,52 +43,38 @@ TEST_CASE("an unmapped image resolves nothing") {
     CHECK(report.missing.size() == report.total);
     CHECK_FALSE(table.available(EngineCall::GetLocalPlayer));
     CHECK_FALSE(table.available(EngineCall::GetRegion));
-    CHECK(table.offset(EngineCall::GetRegion) == 0);
 }
 
-TEST_CASE("the vtable anchor resolves its slots") {
+TEST_CASE("the resolved accessors are published") {
     FakeImage env;
     EngineCallTable table;
     auto const report = resolveEngineCalls(env.image, table);
 
     CHECK(report.resolved == 2);
-    CHECK(table.get(EngineCall::GetLocalPlayer) == 0x22220000);
-    CHECK(table.get(EngineCall::GetRegion) == 0x11110000);
+    CHECK(table.get(EngineCall::GetLocalPlayer) == env.image.base + 0x2000);
+    CHECK(table.get(EngineCall::GetRegion) == env.image.base + 0x1000);
     CHECK(table.available(EngineCall::GetLocalPlayer));
     // Everything without a verified anchor stays empty.
     CHECK_FALSE(table.available(EngineCall::GetHeldItem));
     CHECK_FALSE(table.available(EngineCall::ClipBlocks));
 }
 
-TEST_CASE("the anchored vtable also publishes the client-instance field offset") {
+TEST_CASE("an accessor pointing outside the image is refused") {
     FakeImage env;
-    EngineCallTable table;
-    (void)resolveEngineCalls(env.image, table);
-
-    // Slots 30/31 were disassembled and both read `this + 0x240`; without the vtable the
-    // offset would be a guess, so it must only appear together with the anchor.
-    CHECK(table.offset(EngineCall::GetRegion) == 0x240);
-    CHECK(table.offset(EngineCall::GetLocalPlayer) == 0x240);
-}
-
-TEST_CASE("an unreadable anchor is refused instead of dereferenced") {
-    FakeImage env;
-    // The anchor points outside every known mapping: no slot may be read from it.
-    env.image.ranges     = nullptr;
-    env.image.rangeCount = 0;
-
+    // Exactly the failure that killed the process: an "accessor" that is really a data
+    // address. It must never be published as callable.
+    env.image.getLocalPlayer = 0x13890588;
     EngineCallTable table;
     auto const report = resolveEngineCalls(env.image, table);
 
-    CHECK_FALSE(env.image.hasVtable());
-    CHECK(report.resolved == 0);
-    CHECK(table.get(EngineCall::GetLocalPlayer) == 0);
-    CHECK(table.offset(EngineCall::GetRegion) == 0);
+    CHECK_FALSE(table.available(EngineCall::GetLocalPlayer));
+    CHECK(table.available(EngineCall::GetRegion));
+    CHECK(report.resolved == 1);
 }
 
-TEST_CASE("an empty slot does not resolve") {
+TEST_CASE("a missing accessor does not resolve") {
     FakeImage env;
-    env.slots[31] = 0;
+    env.image.getLocalPlayer = 0;
     EngineCallTable table;
     auto const report = resolveEngineCalls(env.image, table);
 
@@ -124,16 +102,6 @@ TEST_CASE("the call table survives a repeated resolve") {
     auto const report = resolveEngineCalls(env.image, table);
     CHECK(report.resolved == 2);
     CHECK(table.resolvedCount() == 2);
-}
-
-TEST_CASE("a vtable anchor at the image base resolves nothing extra") {
-    FakeImage env;
-    // A plausible-looking but wrong anchor (the image base itself): the guard cannot tell
-    // it is wrong, so it must at least not invent calls from unreadable memory.
-    env.image.vtableAddressPoint = env.image.base;
-    EngineCallTable table;
-    auto const report = resolveEngineCalls(env.image, table);
-    CHECK(report.resolved == 0);
 }
 
 TEST_CASE("the trigger state consumes each edge exactly once") {

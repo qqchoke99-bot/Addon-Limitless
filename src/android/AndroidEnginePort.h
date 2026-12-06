@@ -29,11 +29,6 @@ public:
     AndroidEnginePort(EngineCallTable const& calls, void* clientInstance,
         tacz::pack::GunPackRegistry const& packs, pl::log::Logger& logger);
 
-    // 1.26.62.01_RC0: vtable slots 30 and 31 both read a weak reference at
-    // `this + 0x240` (slot 30 returns it, slot 31 follows one more pointer). The offset
-    // lives in the port so the path can be unit-tested without the engine.
-    static constexpr std::uintptr_t kClientInstanceToLevel = 0x240;
-
     // The client instance pointer changes with the level; the tick hook hands us the
     // current one every frame.
     void setClientInstance(void* clientInstance);
@@ -52,9 +47,8 @@ public:
     std::optional<gun::BlockHit> clipBlocks(glm::dvec3 from, glm::dvec3 to) override;
     std::vector<gun::CandidateEntity> entitiesAlong(glm::dvec3 from, glm::dvec3 to) override;
 
-    // Test hooks for the offset path: a player object is the first field of the weak
-    // reference at `kClientInstanceToLevel`, and a synthetic position lets the session
-    // shoot from somewhere real until the position call is anchored.
+    // Test hooks: a synthetic position lets the session shoot from somewhere real until
+    // the position call is anchored, and a preset player skips the engine lookup.
     void setLocalPlayerForTest(void* player) { localPlayer_ = player; }
     void setEyeAndLook(glm::dvec3 eye, glm::dvec3 look) { eye_ = eye; look_ = look; }
     [[nodiscard]] void const* resolvedPlayer() const { return localPlayer_; }

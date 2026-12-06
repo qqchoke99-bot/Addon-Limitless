@@ -30,8 +30,8 @@ namespace tacz::android {
 // until they are found the same way — by a slot that is verified against the shipped
 // image, never by a guessed offset.
 enum class EngineCall : unsigned char {
-    GetLocalPlayer,      // ClientInstance* -> LocalPlayer*       (ClientInstance vtable 31)
-    GetRegion,           // ClientInstance* -> Level*             (ClientInstance vtable 30)
+    GetLocalPlayer,      // ClientInstance* -> LocalPlayer*   (record client_slot::Player)
+    GetRegion,           // ClientInstance* -> Level*         (record client_slot::Region)
     GetPlayerPosition,   // LocalPlayer* -> Vec3 (feet)
     GetPlayerRotation,   // LocalPlayer* -> (pitch, yaw)
     GetHeldItem,         // LocalPlayer* -> ItemStack* (main hand)
@@ -87,13 +87,13 @@ struct EngineImage {
     std::uintptr_t executableSize = 0;
     bool           hasExecutableMapping = false;
 
-    // Absolute address of vtable slot 0, as located by `resolveClientInstanceVtable`.
-    std::uintptr_t vtableAddressPoint = 0;
-
-    // Offsets inside `ClientInstance`, verified by disassembling the slot-30/31 helpers:
-    // both read a weak reference at `this + clientInstanceToLevel` to reach the level
-    // (slot 30) or the local player (slot 31, through one pointer).
-    std::uintptr_t clientInstanceToLevel = 0x240;
+    // Absolute address of the table's record 0, plus the resolved accessors themselves.
+    // The accessors are called, never re-derived: `ClientInstance`-relative offsets were
+    // tried first and do not hold (the old reader turned `+0x240` into a call through a
+    // `.data.rel.ro` token containing `udf #0`). See docs/ENGINE-LAYOUT-26.62.md.
+    std::uintptr_t vtableOrigin = 0;
+    std::uintptr_t getRegion = 0;
+    std::uintptr_t getLocalPlayer = 0;
 
     // Readable mappings of the engine module. A slot is only read when it lies inside
     // one of them, so a bad anchor resolves to zero instead of faulting.
@@ -109,10 +109,11 @@ struct EngineImage {
         return false;
     }
 
-    // True when the anchor can actually be dereferenced. Individual slots are checked
-    // again on read, so this only has to prove the anchor itself is in a mapping.
+    // True when the vtable was located and its accessors are non-zero. There is no
+    // "read a slot from a mapping" step any more; the table reader already validated
+    // every address against the image's executable ranges.
     [[nodiscard]] bool hasVtable() const noexcept {
-        return vtableAddressPoint != 0 && readable(vtableAddressPoint, sizeof(std::uintptr_t));
+        return getRegion != 0 || getLocalPlayer != 0;
     }
 };
 

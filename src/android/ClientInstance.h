@@ -44,20 +44,32 @@ struct ClientInstanceOffsets {
 // exactly one match; anything else is reported, never guessed.
 [[nodiscard]] ClientInstanceOffsets resolveClientInstance(Module const& module);
 
+// Indices of the ClientInstance table in 1.26.62, derived in
+// docs/ENGINE-LAYOUT-26.62.md. The table packs slots as 24-byte records, so these are
+// record indices, not byte offsets into a pointer array.
+namespace client_slot {
+constexpr std::size_t Update  = 8;   // ClientInstance::update(bool, bool)
+constexpr std::size_t Region  = 14;  // resolve(this + 0x240) -> Level*
+constexpr std::size_t Player  = 15;  // resolve(this + 0x240), then slot 0x10 -> LocalPlayer*
+} // namespace client_slot
+
 struct ClientInstanceVtable {
-    std::uintptr_t addressPoint = 0;   // slot 0
-    std::uintptr_t update       = 0;   // slot 24
-    std::uintptr_t getRegion    = 0;   // slot 30
-    std::uintptr_t getLocalPlayer = 0; // slot 31
+    std::uintptr_t addressPoint = 0;   // token of record 0
+    std::uintptr_t origin       = 0;   // address of record 0
+    std::uintptr_t update       = 0;   // client_slot::Update
+    std::uintptr_t getRegion    = 0;   // client_slot::Region
+    std::uintptr_t getLocalPlayer = 0; // client_slot::Player
     std::size_t    candidates   = 0;
+    std::size_t    slotsRead    = 0;
     bool           resolved     = false;
     std::string    error;
 };
 
-// Finds the ClientInstance vtable at runtime: slot 24 holds the absolute
-// address of the `update` function resolved above, so scanning the module's
-// data for that pointer locates the vtable without any load-base arithmetic
-// (Android maps a large library in unrelated segments).
+// Finds the ClientInstance vtable at runtime. The record for `update` is the only record
+// whose function address is the `updateAddress` resolved above, and every record carries
+// the 0x403 tag, so the table origin is `thatRecord - index*24`. The old version of this
+// function assumed a bare pointer array (and "slot 24"), which resolved `getLocalPlayer`
+// to a `.data.rel.ro` token whose contents are `udf #0`. Do not reintroduce that scan.
 [[nodiscard]] ClientInstanceVtable resolveClientInstanceVtable(Module const& module,
                                                                std::uintptr_t updateAddress);
 

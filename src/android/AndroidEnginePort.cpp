@@ -1,7 +1,5 @@
 #include "android/AndroidEnginePort.h"
 
-#include <cstring>
-
 namespace tacz::android {
 namespace {
 
@@ -44,55 +42,29 @@ void AndroidEnginePort::setClientInstance(void* clientInstance) {
 void* AndroidEnginePort::localPlayer() {
     if (localPlayer_ != nullptr) return localPlayer_;
     if (clientInstance_ == nullptr) return nullptr;
-
-    // Preferred: the resolved GetLocalPlayer entry point.
-    if (calls_.available(EngineCall::GetLocalPlayer)) {
-        using GetLocalPlayerFn = void* (*)(void*);
-        auto const fn =
-            reinterpret_cast<GetLocalPlayerFn>(calls_.get(EngineCall::GetLocalPlayer));
-        localPlayer_ = fn(clientInstance_);
-        if (localPlayer_ != nullptr) return localPlayer_;
-    }
-
-    // Fallback: the offset the two slot helpers use. Slot 31 does
-    // `level->getLocalPlayer(1)`; the level object itself is the first field of the weak
-    // reference, and the local player is the only player in a client-hosted world.
-    auto const offset = calls_.offset(EngineCall::GetLocalPlayer);
-    if (offset == 0) {
+    if (!calls_.available(EngineCall::GetLocalPlayer)) {
         warnOnce(EngineCall::GetLocalPlayer);
         return nullptr;
     }
-    if (void* level = region(); level != nullptr) {
-        if (calls_.available(EngineCall::GetRegion)) {
-            // Nothing else is anchored yet; the player resolution stays at the level.
-            return nullptr;
-        }
-        localPlayer_ = level;
-    }
+    // The accessor is called with the ClientInstance; it resolves `this+0x240`, then slot
+    // 0x10 of that object. There is deliberately no offset fallback: reading the field
+    // through a guessed offset is what produced a call through a `.data.rel.ro` token.
+    using GetLocalPlayerFn = void* (*)(void*);
+    auto const fn = reinterpret_cast<GetLocalPlayerFn>(calls_.get(EngineCall::GetLocalPlayer));
+    localPlayer_ = fn(clientInstance_);
     return localPlayer_;
 }
 
 void* AndroidEnginePort::region() {
     if (region_ != nullptr) return region_;
     if (clientInstance_ == nullptr) return nullptr;
-
-    // The resolved slot 30 entry point is the authoritative route.
-    if (calls_.available(EngineCall::GetRegion)) {
-        using GetRegionFn = void* (*)(void*);
-        auto const fn = reinterpret_cast<GetRegionFn>(calls_.get(EngineCall::GetRegion));
-        region_ = fn(clientInstance_);
-        return region_;
-    }
-
-    // Fallback: the weak reference at `this + kClientInstanceToLevel`, which is exactly
-    // what slot 30 reads before it resolves it.
-    auto const offset = calls_.offset(EngineCall::GetRegion);
-    if (offset == 0) {
+    if (!calls_.available(EngineCall::GetRegion)) {
         warnOnce(EngineCall::GetRegion);
         return nullptr;
     }
-    std::memcpy(&region_, static_cast<std::uint8_t*>(clientInstance_) + offset,
-        sizeof(region_));
+    using GetRegionFn = void* (*)(void*);
+    auto const fn = reinterpret_cast<GetRegionFn>(calls_.get(EngineCall::GetRegion));
+    region_ = fn(clientInstance_);
     return region_;
 }
 

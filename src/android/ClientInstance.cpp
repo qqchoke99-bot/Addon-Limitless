@@ -10,6 +10,7 @@
 
 #include "android/GunTick.h"
 #include "android/SignatureScanner.h"
+#include "android/VtableTable.h"
 
 namespace tacz::android {
 namespace {
@@ -71,54 +72,70 @@ ClientInstanceOffsets resolveClientInstance(Module const& module) {
 ClientInstanceVtable resolveClientInstanceVtable(Module const& module, std::uintptr_t updateAddress) {
     ClientInstanceVtable out;
     if (updateAddress == 0) {
-        out.error = "no resolved update address to anchor the vtable search on";
+        out.error = "no resolved update address to anchor the table search on";
         return out;
     }
 
-    // Slot 24 of the ClientInstance vtable points at `update`. The relocation is
-    // applied at load time, so the runtime value is the absolute address we just
-    // found by signature.
-    std::vector<std::uintptr_t> slots;
+    // Locate the record whose function is `update`. A slot record is 24 bytes, so
+    // `update` can sit at any 8-byte-aligned word of one. Every candidate must then be
+    // validated as a whole table before it is trusted.
+    std::vector<std::uintptr_t> hits;
     for (auto const* range : module.readableRanges()) {
-        auto const ptr  = reinterpret_cast<std::uint8_t const*>(range->start);
-        auto const data = std::span<std::uint8_t const>(ptr, range->size());
-        for (std::size_t offset = 0; offset + sizeof(std::uintptr_t) <= data.size();
+        auto const* bytes = reinterpret_cast<std::uint8_t const*>(range->start);
+        for (std::size_t offset = 0; offset + sizeof(std::uintptr_t) <= range->size();
              offset += sizeof(std::uintptr_t)) {
             std::uintptr_t value = 0;
-            std::memcpy(&value, data.data() + offset, sizeof(value));
+            std::memcpy(&value, bytes + offset, sizeof(value));
             if (value == updateAddress) {
-                slots.push_back(range->start + offset);
+                hits.push_back(range->start + offset);
             }
         }
     }
-    out.candidates = slots.size();
-    if (slots.size() != 1) {
-        out.error = "expected exactly 1 vtable slot pointing at update, found "
-                    + std::to_string(slots.size());
+    out.candidates = hits.size();
+    if (hits.size() != 1) {
+        out.error = "expected exactly 1 record holding update, found "
+                    + std::to_string(hits.size());
         return out;
     }
 
-    auto const slot24 = slots.front();
-    if (slot24 < 24 * sizeof(std::uintptr_t)) {
-        out.error = "vtable slot 24 is too close to the mapping start";
+    // The hit is the `fn` word of its record, i.e. record start == hit.
+    auto const updateRecord = hits.front();
+    auto const origin = updateRecord - client_slot::Update * 24;
+
+    // Describe the image's mappings so the reader can refuse anything outside them.
+    std::vector<MemoryView::Range> ranges;
+    for (auto const* range : module.readableRanges()) {
+        ranges.push_back(MemoryView::Range{ range->start, range->end,
+            module.containsExecutable(range->start, 0) && range->executable });
+    }
+    MemoryView memory;
+    memory.base       = module.base();
+    memory.ranges     = ranges.data();
+    memory.rangeCount = ranges.size();
+
+    auto const table = readVtable(VtableSpec{ .origin = origin }, memory);
+    if (!table.valid()) {
+        out.error = "the record holding update is not the head of a slot table: "
+                  + table.detail;
         return out;
     }
-    out.addressPoint = slot24 - 24 * sizeof(std::uintptr_t);
-    out.update       = slot24;
+    out.origin       = table.origin;
+    out.addressPoint = table.addressPoint;
+    out.slotsRead    = table.slots.size();
+    // Refuse a table that does not agree with the anchor: `update` must be exactly where
+    // the layout says, or the indices below are meaningless.
+    if (slotAddress(table, client_slot::Update) != updateAddress) {
+        out.error = "the table's update slot does not match the signature hit";
+        return out;
+    }
 
-    auto const readSlot = [&module](std::uintptr_t address) -> std::uintptr_t {
-        for (auto const* range : module.readableRanges()) {
-            if (address >= range->start && address + sizeof(std::uintptr_t) <= range->end) {
-                std::uintptr_t value = 0;
-                std::memcpy(&value, reinterpret_cast<void const*>(address), sizeof(value));
-                return value;
-            }
-        }
-        return 0;
-    };
-    out.getRegion      = readSlot(out.addressPoint + 30 * sizeof(std::uintptr_t));
-    out.getLocalPlayer = readSlot(out.addressPoint + 31 * sizeof(std::uintptr_t));
-    out.resolved       = true;
+    out.update        = slotAddress(table, client_slot::Update);
+    out.getRegion     = slotAddress(table, client_slot::Region);
+    out.getLocalPlayer = slotAddress(table, client_slot::Player);
+    out.resolved      = out.update != 0;
+    if (!out.resolved) {
+        out.error = "update resolved but the table did not yield it";
+    }
     return out;
 }
 

@@ -96,7 +96,11 @@ void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry cons
         }
         auto const vtable = resolveClientInstanceVtable(*module, clientUpdateAddress());
         if (vtable.resolved) {
-            image.vtableAddressPoint = vtable.addressPoint;
+            image.vtableOrigin   = vtable.origin;
+            image.getRegion      = vtable.getRegion;
+            image.getLocalPlayer = vtable.getLocalPlayer;
+        } else {
+            logger.warn("TaCZ: ClientInstance vtable unresolved: {}", vtable.error);
         }
     }
     auto const report = resolveEngineCalls(image, state.calls);
