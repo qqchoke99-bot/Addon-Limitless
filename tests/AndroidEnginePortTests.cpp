@@ -1,10 +1,5 @@
-// The Android EnginePort.
-//
-// The port reaches the level and the local player only through the accessors the vtable
-// reader resolved (records 14 and 15 of the ClientInstance table). There is no offset
-// fallback: an earlier version read `this+0x240` by hand and ended up calling through a
-// `.data.rel.ro` token. These tests drive the accessor path with a fake ClientInstance,
-// which is the only way to check it without a device.
+// Tests for the Android EnginePort using explicit fake accessors. These do not prove
+// any production engine address, ABI, or object lifetime.
 
 #include <doctest/doctest.h>
 
@@ -37,7 +32,7 @@ TEST_CASE("the level comes from the resolved accessor, called with the client in
     FakeClientInstance client;
     tacz::pack::GunPackRegistry packs;
     android::EngineCallTable calls;
-    // Stand in for record client_slot::Region: return a fixed pointer.
+    // Stand in for an externally supplied region accessor.
     static void* const level = reinterpret_cast<void*>(0x1234);
     static auto const getRegion = +[](void*) -> void* { return level; };
     calls.set(android::EngineCall::GetRegion,

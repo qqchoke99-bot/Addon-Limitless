@@ -20,11 +20,17 @@ namespace {
 // An image whose two accessors are already resolved by the vtable reader.
 struct FakeImage {
     EngineImage image;
+    MemoryRange executable;
 
     FakeImage() {
         image.base                 = 0x7000000000;
         image.executableSize       = 0x100000;
         image.hasExecutableMapping = true;
+        executable.start = image.base + 0x1000;
+        executable.end = image.base + 0x3000;
+        executable.executable = true;
+        image.ranges = &executable;
+        image.rangeCount = 1;
         // Both accessors sit inside base..base+executableSize.
         image.getRegion      = image.base + 0x1000;
         image.getLocalPlayer = image.base + 0x2000;
@@ -130,4 +136,16 @@ TEST_CASE("the live input is one shared object") {
     first.setTrigger(false);
     CHECK_FALSE(liveInput().triggerHeld);
     CHECK(&first == &liveInput());
+}
+
+TEST_CASE("accessors require an executable mapping, not merely a base-relative interval") {
+    FakeImage env;
+    env.image.getRegion = env.image.base + 0x800;
+    EngineCallTable table;
+    (void)resolveEngineCalls(env.image, table);
+    CHECK_FALSE(table.available(EngineCall::GetRegion));
+    CHECK(table.available(EngineCall::GetLocalPlayer));
+    env.image.hasExecutableMapping = false;
+    (void)resolveEngineCalls(env.image, table);
+    CHECK(table.resolvedCount() == 0);
 }

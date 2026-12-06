@@ -83,14 +83,13 @@ void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry cons
 
     state.logger = &logger;
 
-    // The call table is filled from what the bridge actually verified: the ClientInstance
-    // vtable it located (slot 24 == update) and the executable image size. Every entry
-    // that is not anchored like that stays empty on purpose — a wrong entry point is far
-    // worse than a missing feature.
+    // Unverified engine accessors remain disabled until their ABI is established.
     EngineImage image;
     if (auto const* module = gameModule(); module != nullptr) {
         image.base                 = module->base();
         image.hasExecutableMapping = module->hasExecutableMapping();
+        image.ranges = module->ranges.data();
+        image.rangeCount = module->ranges.size();
         for (auto const* range : module->readableRanges()) {
             if (range->executable) image.executableSize = range->size();
         }
@@ -102,7 +101,6 @@ void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry cons
         } else {
             logger.warn("TaCZ: ClientInstance vtable unresolved: {}", vtable.error);
         }
-        image.getPosition = resolveLocalPlayerPosition(*module);
     }
     auto const report = resolveEngineCalls(image, state.calls);
     logger.info("TaCZ: {}", report.detail);

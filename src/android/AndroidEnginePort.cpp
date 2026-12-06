@@ -9,12 +9,6 @@ struct Vec3 {
     float x, y, z;
 };
 
-// Same three floats as `Vec3`, declared so the return is lowered into s0..s2/v0..v2 the
-// way the engine's own signature does it.
-struct Vec3ish {
-    float x, y, z;
-};
-
 } // namespace
 
 AndroidEnginePort::AndroidEnginePort(EngineCallTable const& calls, void* clientInstance,
@@ -52,9 +46,7 @@ void* AndroidEnginePort::localPlayer() {
         warnOnce(EngineCall::GetLocalPlayer);
         return nullptr;
     }
-    // The accessor is called with the ClientInstance; it resolves `this+0x240`, then slot
-    // 0x10 of that object. There is deliberately no offset fallback: reading the field
-    // through a guessed offset is what produced a call through a `.data.rel.ro` token.
+    // Only externally verified accessors may be supplied to the call table.
     using GetLocalPlayerFn = void* (*)(void*);
     auto const fn = reinterpret_cast<GetLocalPlayerFn>(calls_.get(EngineCall::GetLocalPlayer));
     localPlayer_ = fn(clientInstance_);
@@ -95,15 +87,8 @@ void AndroidEnginePort::storeHeldGunNbt(nlohmann::json const& nbt) {
 }
 
 glm::dvec3 AndroidEnginePort::eyePosition() {
-    if (void* player = localPlayer(); player != nullptr
-        && calls_.available(EngineCall::GetPlayerPosition)) {
-        // Three floats come back in s0..s2; the C++ declaration below is what the ABI
-        // lowering produces for that, so no hidden return pointer is involved.
-        using PositionFn = Vec3ish (*)(void*);
-        auto const fn = reinterpret_cast<PositionFn>(calls_.get(EngineCall::GetPlayerPosition));
-        auto const feet = fn(player);
-        return glm::dvec3{ feet.x, feet.y + kEyeHeight, feet.z };
-    }
+    // The candidate accessor's semantics and the player's actual eye height are not yet
+    // established. Keep it disabled rather than treating a guessed vector as feet.
     return eye_;
 }
 

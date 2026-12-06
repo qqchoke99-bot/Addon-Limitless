@@ -51,8 +51,6 @@ public:
     // the position call is anchored, and a preset player skips the engine lookup.
     void setLocalPlayerForTest(void* player) { localPlayer_ = player; }
     void setEyeAndLook(glm::dvec3 eye, glm::dvec3 look) { eye_ = eye; look_ = look; }
-    // Eye height above the feet: the player's standing eye level in 1.26.62.
-    static constexpr double kEyeHeight = 1.62;
     [[nodiscard]] void const* resolvedPlayer() const { return localPlayer_; }
     [[nodiscard]] void const* resolvedLevel() const { return region_; }
 

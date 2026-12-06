@@ -24,16 +24,12 @@ namespace tacz::android {
 // Indices into the engine call table. Keep the list append-only: the reports and the
 // log lines are keyed by these names.
 //
-// `receiver` matters as much as the address: the two verified slots are ClientInstance
-// vtable members (they were found *through* the vtable), so they must be called with a
-// ClientInstance*. The remaining calls are LocalPlayer/Level members and stay at zero
-// until they are found the same way — by a slot that is verified against the shipped
-// image, never by a guessed offset.
+// Receiver and ABI matter as much as the address. Production accessors are withheld
+// until independently verified against call sites and on device.
 enum class EngineCall : unsigned char {
-    GetLocalPlayer,      // ClientInstance* -> LocalPlayer*   (record client_slot::Player)
-    GetRegion,           // ClientInstance* -> Level*         (record client_slot::Region)
-    // LocalPlayer* -> three floats in s0..s2 (NOT a struct return, and NOT a hidden
-    // pointer): 1.26.62 LocalPlayer vtable slot 15 returns the position in registers.
+    GetLocalPlayer,      // ClientInstance* -> LocalPlayer*
+    GetRegion,           // ClientInstance* -> Level*
+    // Candidate ABI remains unverified; not currently resolved on Android.
     GetPlayerPosition,
     GetPlayerRotation,   // LocalPlayer* -> (pitch, yaw)
     GetHeldItem,         // LocalPlayer* -> ItemStack* (main hand)
@@ -81,18 +77,13 @@ struct EngineCallReport {
 
 // Where the engine image was loaded, plus the ClientInstance vtable anchor.
 //
-// The vtable is found at runtime (slot 24 holds the resolved `update` address), so its
-// slot addresses are absolute, not RVAs — passing them through the RVA guard would be
-// wrong, which is why they are carried separately.
+// Accessor addresses are absolute, not RVAs, and must be verified before publication.
 struct EngineImage {
     std::uintptr_t base = 0;
     std::uintptr_t executableSize = 0;
     bool           hasExecutableMapping = false;
 
-    // Absolute address of the table's record 0, plus the resolved accessors themselves.
-    // The accessors are called, never re-derived: `ClientInstance`-relative offsets were
-    // tried first and do not hold (the old reader turned `+0x240` into a call through a
-    // `.data.rel.ro` token containing `udf #0`). See docs/ENGINE-LAYOUT-26.62.md.
+    // Optional caller-supplied addresses; must already be independently verified.
     std::uintptr_t vtableOrigin = 0;
     std::uintptr_t getRegion = 0;
     std::uintptr_t getLocalPlayer = 0;
@@ -108,7 +99,7 @@ struct EngineImage {
         if (ranges == nullptr) return false;
         for (std::size_t i = 0; i < rangeCount; ++i) {
             auto const& range = ranges[i];
-            if (address >= range.start && address + size <= range.end) return true;
+            if (address >= range.start && address <= range.end && size <= range.end - address) return true;
         }
         return false;
     }

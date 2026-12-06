@@ -44,52 +44,21 @@ struct ClientInstanceOffsets {
 // exactly one match; anything else is reported, never guessed.
 [[nodiscard]] ClientInstanceOffsets resolveClientInstance(Module const& module);
 
-// Indices of the ClientInstance table in 1.26.62, derived in
-// docs/ENGINE-LAYOUT-26.62.md. The table packs slots as 24-byte records, so these are
-// record indices, not byte offsets into a pointer array.
-namespace client_slot {
-constexpr std::size_t Update  = 8;   // ClientInstance::update(bool, bool)
-constexpr std::size_t Region  = 14;  // resolve(this + 0x240) -> Level*
-constexpr std::size_t Player  = 15;  // resolve(this + 0x240), then slot 0x10 -> LocalPlayer*
-} // namespace client_slot
-
-// LocalPlayer's vtable is a plain pointer array (see docs/ENGINE-LAYOUT-26.62.md), so its
-// indices are unrelated to ClientInstance's. This one was identified by disassembly: it
-// reads `[this+0x228]` and returns three floats. Slot 0 is the first word after the
-// typeinfo, so the position getter is at index 13 (slot 14's `getHeight` and slot 15's
-// bounds accessor are what confirm it).
-namespace local_player_slot {
-constexpr std::size_t Position = 13;
-} // namespace local_player_slot
-
-// The typeinfo object of a class, found by its mangled name; 0 when absent. Only used to
-// anchor a vtable search, never for a call.
-[[nodiscard]] std::uintptr_t findTypeinfo(Module const& module, std::string_view mangledName);
-
 struct ClientInstanceVtable {
-    std::uintptr_t addressPoint = 0;   // token of record 0
-    std::uintptr_t origin       = 0;   // address of record 0
-    std::uintptr_t update       = 0;   // client_slot::Update
-    std::uintptr_t getRegion    = 0;   // client_slot::Region
-    std::uintptr_t getLocalPlayer = 0; // client_slot::Player
-    std::size_t    candidates   = 0;
-    std::size_t    slotsRead    = 0;
-    bool           resolved     = false;
-    std::string    error;
+    std::uintptr_t addressPoint = 0;
+    std::uintptr_t origin = 0;
+    std::uintptr_t update = 0;
+    std::uintptr_t getRegion = 0;
+    std::uintptr_t getLocalPlayer = 0;
+    std::size_t candidates = 0;
+    std::size_t slotsRead = 0;
+    bool resolved = false;
+    std::string error;
 };
 
-// Finds the ClientInstance vtable at runtime. The record for `update` is the only record
-// whose function address is the `updateAddress` resolved above, and every record carries
-// the 0x403 tag, so the table origin is `thatRecord - index*24`. The old version of this
-// function assumed a bare pointer array (and "slot 24"), which resolved `getLocalPlayer`
-// to a `.data.rel.ro` token whose contents are `udf #0`. Do not reintroduce that scan.
+// Fail closed until the candidate accessors' receiver and return types are verified.
 [[nodiscard]] ClientInstanceVtable resolveClientInstanceVtable(Module const& module,
                                                                std::uintptr_t updateAddress);
-
-// Resolves the LocalPlayer vtable and its position accessor. Returns 0 when the typeinfo
-// or the table cannot be found, so the port keeps its synthetic position instead of
-// calling something that is not a function.
-[[nodiscard]] std::uintptr_t resolveLocalPlayerPosition(Module const& module);
 
 // Installs the per-tick detour. Returns false (and logs) if the target is
 // unresolved or the hook fails; never throws into the game.

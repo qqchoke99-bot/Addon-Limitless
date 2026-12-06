@@ -1,7 +1,7 @@
 """Relocation-aware reader for the Bedrock 1.26.62 AArch64 image.
 
-The loader writes `base + addend` at every relocated offset, and for
-`R_AARCH64_RELATIVE` the addend lives in `.rela.dyn`. The bytes sitting in the file at
+For `R_AARCH64_RELATIVE`, the loader writes `base + addend` at the destination;
+the addend lives in `.rela.dyn`. The bytes sitting in the file at
 that offset are frequently `0`, so any vtable analysis must go through the relocation
 map instead of a raw scan. See docs/ENGINE-LAYOUT-26.62.md.
 
@@ -19,9 +19,8 @@ DYNAMIC = (0x14660000, 0x240)
 DT_RELA = 7
 DT_RELASZ = 8
 R_AARCH64_RELATIVE = 1027      # *offset = base + addend
-# "Pointer already holds its value, add base to it" relocations. Android uses these for
-# vtables and typeinfo links; they are as authoritative as RELATIVE and must be included,
-# or a vtable's typeinfo word looks like it points nowhere.
+# ABS64 is symbol-dependent (S + A), not generally base + file contents.
+# It is deliberately not resolved without a dynamic-symbol lookup.
 R_AARCH64_ABS64 = 257
 
 
@@ -30,6 +29,7 @@ class Image:
         with open(path, "rb") as handle:
             self.data = handle.read()
         self._relative: dict[int, int] | None = None
+        self._unresolved: set[int] = set()
         self._dynamic: dict[int, int] | None = None
 
     @property
@@ -52,21 +52,20 @@ class Image:
 
     @property
     def relative(self) -> dict[int, int]:
-        """offset -> value the loader places there, for every base-relative relocation.
+        """Map R_AARCH64_RELATIVE destinations to their RVA addends.
 
-        For RELATIVE the value comes from the addend; for ABS64 the pointer is already in
-        the file. Both end up as `base + vaddr`, which is all the slot reader needs.
+        This is not a complete dynamic linker: symbol-based relocations are excluded.
         """
         if self._relative is None:
             out: dict[int, int] = {}
             offset, size = self.rela
             for i in range(0, size, 24):
                 r_offset, r_info, r_addend = struct.unpack_from("<QQq", self.data, offset + i)
-                kind = r_info & 0xFFFFFFFF
-                if kind == R_AARCH64_RELATIVE:
+                if r_info == R_AARCH64_RELATIVE:
                     out[r_offset] = r_addend & 0xFFFFFFFFFFFFFFFF
-                elif kind == R_AARCH64_ABS64:
-                    out[r_offset] = struct.unpack_from("<Q", self.data, r_offset)[0]
+                else:
+                    # Symbol and other dynamic relocations require more loader state.
+                    self._unresolved.add(r_offset)
             self._relative = out
         return self._relative
 
@@ -75,10 +74,12 @@ class Image:
         rel = self.relative
         if offset in rel:
             return rel[offset]
+        if offset in self._unresolved:
+            raise ValueError(f"cannot resolve symbol-dependent relocation at {offset:#x}")
         return struct.unpack_from("<Q", self.data, offset)[0]
 
     def typeinfo_for(self, mangled_name: str) -> int | None:
-        """Address of the typeinfo object for a mangled class name, if present.
+        """Candidate typeinfo address for a mangled class name, if present.
 
         The object is `[vptr][&name]`; find the relocated word that points at the name
         string rather than assuming the layout, since the preceding bytes are not
@@ -89,7 +90,7 @@ class Image:
         if name_addr < 0:
             return None
         for off, value in self.relative.items():
-            if value == name_addr and self.data[off - 8:off - 8 + 8] != b"":
+            if value == name_addr and off >= 8:
                 # typeinfo object begins 8 bytes before its name word.
                 candidate = off - 8
                 if candidate >= 0:

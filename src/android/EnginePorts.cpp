@@ -65,16 +65,18 @@ EngineCallReport resolveEngineCalls(EngineImage const& image, EngineCallTable& t
         report.detail = "the engine image is not mapped executably; nothing resolved";
     }
 
-    // The two accessors arrive already resolved by the table reader (`ClientInstance.cpp`),
-    // which validated each record against the image's executable ranges. They are only
-    // accepted here when they actually point into executable code: an accessor that points
-    // at data is called as a function elsewhere and kills the process.
+    // An address is callable only if it lies in an actual executable mapping.
+    // The interval [load bias, load bias + executable size) includes non-code and
+    // may exclude code because the executable segment does not start at the bias.
+    table = EngineCallTable{};
     auto const accept = [&image](std::uintptr_t address) {
-        if (address == 0) return false;
-        if (image.executableSize != 0 && image.base != 0) {
-            return address >= image.base && address < image.base + image.executableSize;
+        if (!image.hasExecutableMapping || address == 0 || !image.ranges) return false;
+        for (std::size_t i = 0; i < image.rangeCount; ++i) {
+            auto const& range = image.ranges[i];
+            if (range.executable && address >= range.start && address < range.end)
+                return true;
         }
-        return true;
+        return false;
     };
     if (accept(image.getRegion)) table.set(EngineCall::GetRegion, image.getRegion);
     if (accept(image.getLocalPlayer)) table.set(EngineCall::GetLocalPlayer, image.getLocalPlayer);
@@ -85,8 +87,9 @@ EngineCallReport resolveEngineCalls(EngineImage const& image, EngineCallTable& t
     if (image.base != 0 && image.hasExecutableMapping) {
         for (auto const& known : kKnownRvas) {
             if (known.rva == 0) continue;
-            if (image.executableSize != 0 && known.rva >= image.executableSize) continue;
-            table.set(known.call, image.base + known.rva);
+            if (known.rva > UINTPTR_MAX - image.base) continue;
+            auto const address = image.base + known.rva;
+            if (accept(address)) table.set(known.call, address);
         }
     }
 
