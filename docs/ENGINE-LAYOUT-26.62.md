@@ -153,3 +153,20 @@ LocalPlayer slot 78 in this target points to `0x1020287c`: it reads a pointer at
 indirectly calls a method with a selected index from `+0x10`. This is consistent
 with an inventory accessor but does not independently prove `ItemStack` layout,
 identifier string ABI, lifetime, or actual held-item behavior; it is not enabled.
+
+
+## ItemStack candidates: investigation only
+
+The same pinned BedrockTools signature scan also finds one target `.text` hit each:
+`ItemStackBaseGetRawNameId` at `0x10776198`, `ItemStackBaseGetDamageValue` at
+`0x11a1a6c0`, and `ItemStackBaseLoadItem` at `0x10778784`. These names come from
+upstream, not from debug symbols in this image. LeviLamina declares
+[`std::string ItemStackBase::getRawNameId() const`](https://github.com/LiteLDev/LeviLamina/blob/b6b6bbf005203eea9eace18ce3e5967970a6795d/src/common/common/mc/world/item/ItemStackBase.h).
+The target `0x10776198` prologue copies the AArch64 hidden result pointer from `x8`
+to `x19`, initializes 24 result bytes, and reads through `[x0, #8]`; this is
+consistent with an aggregate return, but is not proof of compatible `std::string`
+layout, allocator, or ownership across independently built native libraries.
+BedrockTools [compares vanilla raw names without a namespace](https://github.com/QYCottage/BedrockTools/blob/b1cc163d2dca781bb2044183d2c7a20e38d70cdf/src/modules/hud/armorhud.cpp),
+so do not assume this API returns the fully qualified identifier required by
+`HeldGunIdentityIndex`. No candidate is called until its result format, C++ ABI,
+stack lifetime, and a safe inventory path are validated on the target device.

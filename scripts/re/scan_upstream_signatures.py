@@ -39,7 +39,10 @@ def main():
         source = f.read()
     ok = True
     for name, expected in [('ClientInstanceUpdate', 0x9b7b338),
-                           ('ClientInstanceGetLocalPlayer', 0x9b7f6d0)]:
+                           ('ClientInstanceGetLocalPlayer', 0x9b7f6d0),
+                           ('ItemStackBaseGetRawNameId', 0x10776198),
+                           ('ItemStackBaseGetDamageValue', 0x11a1a6c0),
+                           ('ItemStackBaseLoadItem', 0x10778784)]:
         matches = re.findall(r'SignatureId::' + name + r'\s*,\s*"([^"]+)"', source)
         if len(matches) != 1:
             raise ValueError(f'expected one definition for {name}, found {len(matches)}')
