@@ -98,7 +98,9 @@ jobs:
           python3 scripts/package_addon_packs.py --out build/addon_packs
           ls -lh build/addon_packs
 
+      # Feature-branch test builds must not replace the shared preview release.
       - name: Publish
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: addon-packs
@@ -226,7 +228,9 @@ jobs:
           path: build/android/*.levipack
           if-no-files-found: error
 
+      # Branch artifacts are downloadable without publishing over the shared tag.
       - name: Publish preview release
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-preview
