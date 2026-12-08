@@ -1,0 +1,23 @@
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "animation.tacz.target_minecart.move": {
+      "loop": true,
+      "bones": {
+        "root": {
+          "position": [
+            "variable.rail_offset_x * 16.0",
+            "variable.rail_offset_y * 16.0",
+            "variable.rail_offset_z * 16.0"
+          ],
+          "scale": 1.125,
+          "rotation": [
+            "variable.hurt > 0.0 ? -math.sin(variable.hurt * 57.29578) * variable.hurt * variable.damage / 10.0 * query.hurt_direction : 0.0",
+            0,
+            "-variable.rail_rotation"
+          ]
+        }
+      }
+    }
+  }
+}

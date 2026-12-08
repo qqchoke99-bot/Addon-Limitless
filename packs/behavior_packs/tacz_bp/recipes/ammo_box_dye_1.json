@@ -1,0 +1,28 @@
+{
+  "format_version": "1.20.10",
+  "minecraft:recipe_shapeless": {
+    "description": {
+      "identifier": "tacz:ammo_box_dye_1"
+    },
+    "tags": [
+      "crafting_table"
+    ],
+    "ingredients": [
+      {
+        "item": "tacz:ammo_box"
+      },
+      {
+        "tag": "tacz:dye"
+      }
+    ],
+    "unlock": [
+      {
+        "item": "tacz:ammo_box"
+      }
+    ],
+    "result": {
+      "item": "tacz:ammo_box",
+      "count": 1
+    }
+  }
+}
