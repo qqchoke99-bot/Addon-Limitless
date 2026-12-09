@@ -1,0 +1,33 @@
+{
+  "format_version": "1.20.10",
+  "minecraft:recipe_shaped": {
+    "description": {
+      "identifier": "tacz:ammo_storage_gold"
+    },
+    "tags": [
+      "crafting_table"
+    ],
+    "pattern": [
+      "GGG",
+      "GAG",
+      "GGG"
+    ],
+    "key": {
+      "G": {
+        "item": "minecraft:gold_ingot"
+      },
+      "A": {
+        "item": "tacz:ammo_storage"
+      }
+    },
+    "unlock": [
+      {
+        "item": "tacz:ammo_storage"
+      }
+    ],
+    "result": {
+      "item": "tacz:ammo_storage_gold",
+      "count": 1
+    }
+  }
+}

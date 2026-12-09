@@ -1,0 +1,24 @@
+{
+  "format_version": "1.21.80",
+  "minecraft:item": {
+    "description": {
+      "identifier": "tacz:attachment_stock_psg",
+      "menu_category": {
+        "category": "equipment",
+        "group": "itemGroup.name.tacz_stock"
+      }
+    },
+    "components": {
+      "minecraft:max_stack_size": 1,
+      "minecraft:allow_off_hand": true,
+      "minecraft:icon": {
+        "textures": {
+          "default": "tacz_attachment_stock_psg"
+        }
+      },
+      "minecraft:display_name": {
+        "value": "PSG Marksman Stock"
+      }
+    }
+  }
+}
