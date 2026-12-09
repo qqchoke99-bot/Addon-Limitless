@@ -93,6 +93,15 @@ void registerGunInput(pl::log::Logger& logger) {
     state.inputsRegistered = true;
 }
 
+void primeScriptBridgeInput() {
+    auto& state = GunTickState::instance();
+    std::lock_guard lock(state.mutex);
+    if (!state.moduleEnabled || !state.scriptBridgeReady || !scriptBridgeHudReady()) return;
+    state.hudReady = true;
+    state.lastHudCheckMs = nowMs();
+    liveInput().setEnabled(true);
+}
+
 void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry const& packs) {
     auto& state = GunTickState::instance();
     std::lock_guard lock(state.mutex);

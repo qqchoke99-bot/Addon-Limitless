@@ -15,6 +15,7 @@
 #include <pl/ModMenu.hpp>
 
 #include "android/SessionInput.h"
+#include "android/GunTick.h"
 #include "android/TouchButtonIcons.h"
 #include "config/RuntimeConfig.h"
 
@@ -112,6 +113,11 @@ void registerGunButtons(pl::log::Logger& logger) {
         button.iconData.assign(spec.normalIcon.begin(), spec.normalIcon.end());
         button.activeIconData.assign(spec.pressedIcon.begin(), spec.pressedIcon.end());
         button.onEvent = [apply = spec.apply](std::string_view, pl::modmenu::ButtonEvent event, float) {
+            // The preloader dispatches this synchronously from Java's native
+            // button callback, where FindClass uses the launcher class loader.
+            // Do not prime on UP: a hidden HUD must only clear held input.
+            if (event == pl::modmenu::ButtonEvent::Down || event == pl::modmenu::ButtonEvent::Click)
+                primeScriptBridgeInput();
             apply(event);
         };
         sRegistered[i] = pl::modmenu::registerButton(button);

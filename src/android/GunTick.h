@@ -30,6 +30,11 @@ struct GunTickReport {
 // are registered only after the menu module succeeds.
 void registerGunInput(pl::log::Logger& logger);
 
+// Called from the launcher's Java-origin button callback. It can resolve the
+// launcher class with the application class loader even when the native game
+// thread cannot. Enables input only for an active module and gameplay HUD.
+void primeScriptBridgeInput();
+
 // Called once after the registry is loaded (pack-load worker thread). Safe to call more
 // than once; the session is only built the first time.
 void initializeGunTick(pl::log::Logger& logger, tacz::pack::GunPackRegistry const& packs);
