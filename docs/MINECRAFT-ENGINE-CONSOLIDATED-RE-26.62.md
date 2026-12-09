@@ -6814,3 +6814,45 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## M17 full-port anchor comparison (offline reference image)
+
+The now-authorized TaCZLevi M17 R2 working-tree source is under `src/m17`; its
+native engine bridge still targets Build ID `e96ddd68541814923c35460f8b99f27a66c51232`
+for 1.26.66.01_RC0. The 1.26.62 reference ELF used below has SHA-256
+`4de40e1dcbbca6d4773af57fa6753afd991b95878bc5d51dcceaebf0d65283d8`
+and Build ID `c60fa32908019eecae39ebfe7bac5755dc35cde2`. File-byte counts
+below are reproducible with `python3 scripts/audit_m17_26_62.py <ELF>`; they
+are not a runtime safety guarantee or proof of ABI, object lifetimes, thread
+ownership, authority, device compatibility, or successful gameplay.
+
+| M17 candidate | .66 RVA | nearest .62 file match | exact 16-byte matches in file |
+|---|---:|---:|---:|
+| ScreenView::render | `0x09ead1b8` | `0x09ead0d8` | 45 |
+| ItemRenderer::renderGuiItemNew | `0x0ab73570` | `0x0ab73200` | 3 |
+| ClientInstance::getLocalPlayer | `0x09b7f7b0` | `0x09b7f6d0` | 1705 |
+| LocalPlayer::getCarriedItem | `0x10202dc4` | `0x1020287c` | 1 |
+| ItemStackBase::getRawNameId | `0x107766e0` | `0x10776198` | 262 |
+| LevelRendererPlayer::getFov | `0x0b7c9244` | `0x0b7c8e64` | 15 |
+| LocalPlayer::applyTurnDelta | `0x0af60400` | `0x0af60090` | 9 |
+| ClientInstance::getPacketSender | `0x09b95064` | `0x09b94f84` | 1 |
+| LoopbackPacketSender::sendToServer | `0x0cc8a13c` | `0x0cc89c04` | 394 |
+| MinecraftPackets::createPacket | `0x0cc2d854` | `0x0cc2d31c` | 1 |
+| InGamePlayScreen::_renderLevelPrep | `0x09f14ea8` | `0x09f14dc8` | 97 |
+| InGamePlayScreen::render | `0x09f16820` | `0x09f16740` | 1466 |
+| LevelRendererPlayer::setupCamera | `0x0b7cfdc8` | `0x0b7cf9e8` | 1 |
+| ClientInstance::getCameraEntity | `0x09c70a8c` | `0x09c709ac` | 776 |
+| ActorSkeletalAnimationPlayer::applyToPose | `0x10270dc4` | `0x1027087c` | 8 |
+| ItemInHandRenderer::renderItem | `0x0b80a2a0` | none | 0 |
+| ClientSkinInfoData::updateSkin | `0x0afd6470` | `0x0afd6100` | 556 |
+
+M17 body checks (not function prologues) have one exact file hit each after
+subtracting the M17-specified internal signature offset: command request handler
+`0x0cbda31c`, script-event execute `0x0f408188`, player bounding-box tick
+`0x0c08da64`, and game-type candidate `0x10207060`. In particular, the absence
+of an `ItemInHandRenderer` pattern means the full third-person implementation
+cannot be blindly shifted from .66. Some other table entries match thousands of
+ordinary prologues: nearest-address selection alone is not adequate validation.
+The M17 code still contains raw .66-specific object offsets, function signatures,
+foreign string/shared_ptr operations and unbounded pointer assumptions; those
+must be audited or replaced before enabling the .62 hooks.

@@ -1,0 +1,11 @@
+TaCZ Bedrock for Android (LeviLauncher native port)
+Licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+Credits & Upstream Attributions:
+- MRUIAW/TACZ-Bedrock (v1.2.0-beta.1, GPL-3.0): pure C++20 pack, model, gun, and Lua animation/state-machine core.
+- 286799714 / TartaricAcid / MaydayMemory (Timeless and Classics Guns Zero, GPL-3.0): original Minecraft Java mod & default gunpack format.
+- LiteLDev/preloader-android: LeviLauncher native preload SDK (pl::memory, pl::modmenu).
+- LeviCreativeTabs v1.0.3 (MIT): embedded Creative inventory multi-tab framework & LCT_GetAPI provider ABI.
+- Embedded third-party libraries: Lua 5.4.8 (MIT), sol2 v3.5.0 (MIT), nlohmann/json v3.12.0 (MIT), fmt (MIT), GLM 1.0.1 (MIT), stb_image / stb_vorbis (MIT / Public Domain).
+- Monocraft pixel font by IdreesInc (SIL Open Font License 1.1): Minecraft-styled UI typography.
+- Vanilla ingredient PNGs: Mojang Studios, Minecraft Bedrock samples, commit 15701fa9c13923f12662984c32c124327e40e3d3. Original artwork remains owned by Mojang/Microsoft; not relicensed under this project's GPL. Exact source URLs and SHA-256 hashes are recorded in assets/ingredients/SOURCES.json. Block ingredients use original block-face textures, not generated inventory renders.

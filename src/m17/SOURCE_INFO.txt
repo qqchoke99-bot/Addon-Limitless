@@ -1,0 +1,24 @@
+TaCZ Bedrock Android - M17 R2 current source archive
+Created: 2026-12-07 (Asia/Manila)
+Source directory: /home/user/tacz-m17-rebuild
+Source commit: e5cd51c666d24609231e7109a11b71b005dcba24
+Branch: feature/m17-r2-thirdperson-attachments
+
+This archive contains the current working tree, including uncommitted edits.
+Git metadata is excluded. Build artifacts and packaged .levipack files are not included.
+
+Working-tree status at archive time:
+ M src/CreativeTabsBridge.cpp
+ M src/EngineAnchors.cpp
+ M src/EngineAnchors.hpp
+ M src/GunRenderer3D.hpp
+ M src/GunRuntime.cpp
+ M src/GunRuntime.hpp
+ M src/Main.cpp
+ M tests/run_hud_regression_tests.sh
+ M tests/run_script_event_tests.sh
+?? validation/attachment-audit-baseline.txt
+?? validation/current-build.log
+?? validation/screenshots-ocr/
+?? validation/thirdperson-attachment-analysis.md
+?? validation/thirdperson-source-analysis.txt

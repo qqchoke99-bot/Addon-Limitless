@@ -126,6 +126,9 @@ jobs:
   android-mod:
     name: Android preload-native mod
     runs-on: ubuntu-latest
+    # M17 integration commits compile the new target separately, without
+    # publishing the obsolete fallback as though it were the requested port.
+    if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[m17-android]')
     steps:
       - uses: actions/checkout@v4
 
@@ -259,3 +262,36 @@ jobs:
             Prebuilt `tacz_android` levipack for Minecraft Bedrock 1.26.62 (arm64-v8a),
             produced by CI from the current commit.
           files: build/android/*.levipack
+
+  m17-android-compile:
+    name: M17 native Android integration compile
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[m17-android]')
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up NDK r29
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+      - name: Configure M17 integration target
+        run: |
+          cmake -S . -B build/m17-android -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
+            -DANDROID_STL=c++_static -DTACZ_BUILD_M17=ON
+      - name: Compile imported M17 source (not a 1.26.62 package)
+        run: cmake --build build/m17-android --target tacz_m17_android -j2
+      - name: Check lifecycle exports and preloader dependency
+        run: |
+          BIN="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          SO="$(find build/m17-android -name 'libtacz_m17.so' | head -n1)"
+          test -n "$SO"
+          "$BIN/llvm-readelf" -d "$SO" > build/m17-android/dynamic.txt
+          "$BIN/llvm-nm" -D --defined-only "$SO" > build/m17-android/exports.txt
+          grep -q 'libpreloader.so' build/m17-android/dynamic.txt
+          for sym in PLMod_Load PLMod_Enable PLMod_Disable PLMod_Unload; do
+            grep -q " $sym$" build/m17-android/exports.txt || { echo "missing $sym"; exit 1; }
+          done
+          echo "Compile-only check; no levipack is published because M17 still targets .66."

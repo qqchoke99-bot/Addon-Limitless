@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(TACZ_BUILD_TESTS "Build the host unit-test binary" ON)
 option(TACZ_BUILD_MOD "Build the LeviLauncher Android preload-native mod" OFF)
+option(TACZ_BUILD_M17 "Also build the imported M17 native implementation (not yet a 1.26.62 port)" OFF)
 # ON = record a DT_NEEDED on libpreloader.so so the launcher's bundled preloader
 # satisfies pl::memory::hook at dlopen time (see src/android/PreloaderStub.cpp).
 # OFF = leave the reference unresolved, which fails to load on device.
@@ -252,6 +253,10 @@ if(TACZ_BUILD_MOD)
                 LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/preloader_stub")
         target_link_options(tacz_preloader_stub PRIVATE
                 "-Wl,-soname,libpreloader.so")
+    endif()
+
+    if(TACZ_BUILD_M17)
+        add_subdirectory(src/m17)
     endif()
 
     add_library(${TACZ_MOD_LIBRARY} SHARED

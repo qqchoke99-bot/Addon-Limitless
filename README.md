@@ -12,6 +12,13 @@ Addon-Limitless SDK.
 
 ## Status
 
+**M17 full-port work in progress:** The actual TaCZLevi M17 source and its HUD,
+renderer, gameplay, audio and UI assets are now imported under `src/m17`. The
+matching packs are fetched separately with `scripts/fetch_m17_packs.sh`. This is
+not yet the active packaged implementation: M17's engine bridge targets .66,
+not .62, and its embedded creative-tabs dependency is incomplete. See
+[src/m17/README.md](src/m17/README.md).
+
 **Experimental Android firing bridge:** FIRE now attempts to send a short
 `/scriptevent` command via a native packet bridge adapted from TaCZLevi M17 R2.
 The server-side behavior script rechecks the held item, handles ammo and applies
