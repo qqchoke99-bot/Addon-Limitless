@@ -1,0 +1,35 @@
+format = 4
+id = "github.com/MRUIAW/TACZ-Bedrock"
+version = "1.2.0-beta.1"
+
+[info]
+name = "TaCZ | Timeless and Classics Zero"
+description = "Timeless and Classics Guns Zero for Minecraft Bedrock Edition (LeviLamina). Ported from TaCZ 1.2.0 for Java 1.20.1."
+tags = ["equipment"]
+logo = "https://s2.loli.net/2024/04/30/NJrstR1QzpoLyIT.png"
+
+# Both entries live in the default variant "" (LeviLamina has no "#client" variant
+# since 26.60.8). lip picks the entry whose side matches the workspace.
+[[variants.""]]
+side = "server"
+platform = "win-x64"
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina" = ">=26.60.12 <26.61.0"
+"github.com/MRUIAW/UtilityRenderDistanceExpansion" = ">=1.1.0 <2.0.0"
+
+[[variants."".assets]]
+type = "mcmod"
+urls = ["https://{{id}}/releases/download/v{{version}}/TACZ-Bedrock-server-windows-x64.zip"]
+
+[[variants.""]]
+side = "client"
+platform = "win-x64"
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina" = ">=26.60.12 <26.61.0"
+"github.com/MRUIAW/UtilityRenderDistanceExpansion" = ">=1.1.0 <2.0.0"
+
+[[variants."".assets]]
+type = "mcmod"
+urls = ["https://{{id}}/releases/download/v{{version}}/TACZ-Bedrock-client-windows-x64.zip"]

@@ -1,0 +1,24 @@
+{
+  "format_version": "1.21.80",
+  "minecraft:item": {
+    "description": {
+      "identifier": "tacz:attachment_grip_rk6",
+      "menu_category": {
+        "category": "equipment",
+        "group": "itemGroup.name.tacz_grip"
+      }
+    },
+    "components": {
+      "minecraft:max_stack_size": 1,
+      "minecraft:allow_off_hand": true,
+      "minecraft:icon": {
+        "textures": {
+          "default": "tacz_attachment_grip_rk6"
+        }
+      },
+      "minecraft:display_name": {
+        "value": "RK-6 Grip"
+      }
+    }
+  }
+}

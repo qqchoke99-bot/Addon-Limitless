@@ -1,0 +1,146 @@
+#include "android/AndroidEnginePort.h"
+
+namespace tacz::android {
+namespace {
+
+// Bedrock's own vector layout: three floats. Used for the call-table signatures so no
+// foreign struct type has to be declared.
+struct Vec3 {
+    float x, y, z;
+};
+
+} // namespace
+
+AndroidEnginePort::AndroidEnginePort(EngineCallTable const& calls, void* clientInstance,
+    tacz::pack::GunPackRegistry const& packs, pl::log::Logger& logger)
+    : calls_(calls), clientInstance_(clientInstance), packs_(packs), logger_(logger) {}
+
+bool AndroidEnginePort::ready(EngineCall call) {
+    if (calls_.available(call)) return true;
+    warnOnce(call);
+    return false;
+}
+
+void AndroidEnginePort::warnOnce(EngineCall call) {
+    if (!warned_.insert(static_cast<unsigned>(call)).second) return;
+    logger_.warn("TaCZ: {} is not resolved yet, so that part of the gun is inactive",
+                 engineCallName(call));
+}
+
+bool AndroidEnginePort::warned(EngineCall call) const {
+    return warned_.count(static_cast<unsigned>(call)) != 0;
+}
+
+void AndroidEnginePort::setClientInstance(void* clientInstance) {
+    clientInstance_ = clientInstance;
+    // Called once per client tick. The same ClientInstance can survive a world change
+    // or respawn, so never carry borrowed engine pointers from one tick to the next.
+    localPlayer_ = nullptr;
+    region_      = nullptr;
+}
+
+void* AndroidEnginePort::localPlayer() {
+    if (localPlayer_ != nullptr) return localPlayer_;
+    if (clientInstance_ == nullptr) return nullptr;
+    if (!calls_.available(EngineCall::GetLocalPlayer)) {
+        warnOnce(EngineCall::GetLocalPlayer);
+        return nullptr;
+    }
+    // Only externally verified accessors may be supplied to the call table.
+    using GetLocalPlayerFn = void* (*)(void*);
+    auto const fn = reinterpret_cast<GetLocalPlayerFn>(calls_.get(EngineCall::GetLocalPlayer));
+    localPlayer_ = fn(clientInstance_);
+    return localPlayer_;
+}
+
+void* AndroidEnginePort::region() {
+    if (region_ != nullptr) return region_;
+    if (clientInstance_ == nullptr) return nullptr;
+    if (!calls_.available(EngineCall::GetRegion)) {
+        warnOnce(EngineCall::GetRegion);
+        return nullptr;
+    }
+    using GetRegionFn = void* (*)(void*);
+    auto const fn = reinterpret_cast<GetRegionFn>(calls_.get(EngineCall::GetRegion));
+    region_ = fn(clientInstance_);
+    return region_;
+}
+
+std::optional<tacz::pack::ResourceId> AndroidEnginePort::heldGun() {
+    // No verified held-stack/identifier bridge exists yet. Do not call even a
+    // supplied accessor here: a nonzero address alone cannot establish its ABI.
+    // The empty result is a safety fallback, not evidence that no gun is held.
+    warnOnce(EngineCall::GetHeldItem);
+    return std::nullopt;
+}
+
+nlohmann::json AndroidEnginePort::heldGunNbt() {
+    return nbt_;
+}
+
+void AndroidEnginePort::storeHeldGunNbt(nlohmann::json const& nbt) {
+    nbt_ = nbt;
+}
+
+glm::dvec3 AndroidEnginePort::eyePosition() {
+    // The candidate accessor's semantics and the player's actual eye height are not yet
+    // established. Keep it disabled rather than treating a guessed vector as feet.
+    return eye_;
+}
+
+glm::dvec3 AndroidEnginePort::lookDirection() {
+    return look_;
+}
+
+std::uint64_t AndroidEnginePort::localPlayerId() {
+    return reinterpret_cast<std::uintptr_t>(localPlayer());
+}
+
+std::optional<gun::BlockHit> AndroidEnginePort::clipBlocks(glm::dvec3 from, glm::dvec3 to) {
+    // No verified block-clip implementation is connected. A region is a BlockSource,
+    // not a Level; returning nullopt here is a stub, not proof that the path is clear.
+    if (region() == nullptr || !ready(EngineCall::ClipBlocks)) return std::nullopt;
+    (void)from;
+    (void)to;
+    return std::nullopt;
+}
+
+std::vector<gun::CandidateEntity> AndroidEnginePort::entitiesAlong(glm::dvec3, glm::dvec3) {
+    if (!ready(EngineCall::GetEntitiesInAabb)) return {};
+    return {};
+}
+
+void AndroidEnginePort::spawnProjectile(gun::ProjectileSpec const& spec, std::uint64_t) {
+    if (!ready(EngineCall::SpawnProjectile)) return;
+    (void)spec;
+}
+
+void AndroidEnginePort::damageEntity(gun::EntityHit const& hit, std::uint64_t) {
+    if (!ready(EngineCall::DamageEntity)) return;
+    (void)hit;
+}
+
+void AndroidEnginePort::spawnHole(gun::BlockHit const& hit) {
+    // Bullet holes come from the resource pack's particle; the port only has to remember
+    // where the impact happened, which the packet layer (M10) will use.
+    (void)hit;
+}
+
+void AndroidEnginePort::playSound(std::string const& id, glm::dvec3 at) {
+    if (!ready(EngineCall::PlaySoundAt)) return;
+    (void)id;
+    (void)at;
+}
+
+void AndroidEnginePort::applyRecoil(float pitch, float yaw) {
+    if (!ready(EngineCall::SetCameraShake)) return;
+    (void)pitch;
+    (void)yaw;
+}
+
+void AndroidEnginePort::showMessage(std::string const& text) {
+    logger_.info("TaCZ: {}", text);
+    if (!ready(EngineCall::SendActionBar)) return;
+}
+
+} // namespace tacz::android
